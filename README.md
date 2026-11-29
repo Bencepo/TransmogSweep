@@ -20,6 +20,7 @@
 
 - Open the auction house, click the TransmogSweep tab, pick Appearances or Recipes, press Scan.
 - Ctrl+click previews an item, right-click hides a look, Alt+click shows a diagnosis for bug reports.
+- The minimap button opens the settings; it can be turned off there.
 
 ## Good to know
 
