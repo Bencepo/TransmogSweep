@@ -52,6 +52,7 @@ local defaults = {
 	mode = "mog",        -- "mog": appearances, "recipe": recipes for this character's professions
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
+	showVendor = false,  -- vendor price column (off: of little use for most players)
 }
 
 local db
@@ -1958,7 +1959,7 @@ local function RedrawRows()
 			if e.alts and e.alts > 0 then count = count .. " |cffa38fb8+" .. e.alts .. "|r" end
 			row.count:SetText(count)
 			row.price:SetText(Money(e.price))
-			local sell = VendorOf(e)
+			local sell = db.showVendor and VendorOf(e) or 0
 			if sell > 0 then
 				row.vendor:SetText(Money(sell))
 				if sell > (e.price or 0) then row.vendor:SetTextColor(0.25, 1, 0.25) else row.vendor:SetTextColor(unpack(C.muted)) end
@@ -2046,14 +2047,47 @@ local function Layout()
 end
 
 local COLUMNS = {
-	-- key, header, right offset, width, justify
-	{ "price", L["Price"], -22, 120, "RIGHT" },
-	{ "vendor", L["Vendor"], -150, 100, "RIGHT" },
-	{ "count", L["Auctions"], -258, 56, "RIGHT" },
-	{ "level", L["Level"], -322, 40, "RIGHT" },
-	{ "type", L["Type"], -370, 90, "LEFT" },
-	{ "slot", L["Slot"], -468, 90, "LEFT" },
+	-- key, header, width with the vendor column, width without it, justify
+	{ "price", L["Price"], 120, 120, "RIGHT" },
+	{ "vendor", L["Vendor"], 100, 0, "RIGHT" },
+	{ "count", L["Auctions"], 56, 64, "RIGHT" },
+	{ "level", L["Level"], 40, 40, "RIGHT" },
+	{ "type", L["Type"], 90, 100, "LEFT" },
+	{ "slot", L["Slot"], 90, 100, "LEFT" },
 }
+
+-- Places the columns from the right; the vendor column is optional (setting).
+local function ApplyColumns()
+	if not ui or not ui.rows then return end
+	local on = db.showVendor and true or false
+	if not on and db.sort and db.sort.key == "vendor" then db.sort = nil end
+	local x = -22
+	for _, c in ipairs(COLUMNS) do
+		local key, w = c[1], on and c[3] or c[4]
+		local shown = w > 0
+		local h = ui.headers[key]
+		h:SetShown(shown)
+		if shown then
+			h:ClearAllPoints()
+			h:SetWidth(w)
+			h:SetPoint("TOPRIGHT", x, -4)
+		end
+		for _, row in ipairs(ui.rows) do
+			local fs = row[key]
+			fs:SetShown(shown)
+			if shown then
+				fs:ClearAllPoints()
+				fs:SetWidth(w)
+				fs:SetPoint("RIGHT", row, "RIGHT", x + 18, 0)
+			end
+		end
+		if shown then x = x - w - 8 end
+	end
+	ui.headers.name:SetPoint("RIGHT", ui.list, "RIGHT", x, 0)
+	for _, row in ipairs(ui.rows) do
+		row.name:SetPoint("RIGHT", row, "RIGHT", x + 16, 0)
+	end
+end
 
 -- Debounce typing in search and max-gold boxes (~0.18s) without per-keystroke closures.
 local debounce = { searchDue = 0, searchActive = false, maxDue = 0, maxActive = false }
@@ -2260,13 +2294,12 @@ local function BuildUI()
 	end
 	local nameHead = Header("name", L["Item"], function(h)
 		h:SetPoint("TOPLEFT", 32, -4)
-		h:SetPoint("RIGHT", list, "RIGHT", -566, 0)
+		h:SetPoint("RIGHT", list, "RIGHT", -486, 0)
 	end)
 	nameHead.label:SetJustifyH("LEFT")
 	for _, c in ipairs(COLUMNS) do
 		local h = Header(c[1], c[2], function(h)
-			h:SetWidth(c[4])
-			h:SetPoint("TOPRIGHT", c[3], -4)
+			h:SetWidth(c[3])
 		end)
 		h.label:SetJustifyH(c[5])
 	end
@@ -2297,13 +2330,11 @@ local function BuildUI()
 		row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 		row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		row.name:SetPoint("LEFT", 28, 0)
-		row.name:SetPoint("RIGHT", row, "RIGHT", -550, 0)
+		row.name:SetPoint("RIGHT", row, "RIGHT", -470, 0)
 		row.name:SetJustifyH("LEFT")
 		row.name:SetWordWrap(false)
 		for _, c in ipairs(COLUMNS) do
 			local fs = row:CreateFontString(nil, "OVERLAY", c[1] == "price" and "GameFontHighlight" or "GameFontHighlightSmall")
-			fs:SetWidth(c[4])
-			fs:SetPoint("RIGHT", row, "RIGHT", c[3] + 18, 0)
 			fs:SetJustifyH(c[5])
 			fs:SetWordWrap(false)
 			if c[1] ~= "price" then fs:SetTextColor(unpack(C.muted)) end
@@ -2326,7 +2357,7 @@ local function BuildUI()
 			else
 				GameTooltip:AddLine(L["Appearance not collected"], 0.80, 0.50, 1)
 			end
-			local sell = VendorOf(e)
+			local sell = db.showVendor and VendorOf(e) or 0
 			if sell > 0 then
 				local diff = sell - (e.price or 0)
 				if diff > 0 then
@@ -2414,6 +2445,7 @@ local function BuildUI()
 	ui.info:SetJustifyH("LEFT")
 	ui.info:SetTextColor(unpack(C.muted))
 
+	ApplyColumns()
 	ui:SetScript("OnShow", function()
 		Layout()
 		Redraw()
@@ -2485,6 +2517,12 @@ do
 			function() return SmallTab() end, function(v)
 				db.smallTab = v and true or false
 				SizeTab()
+			end)
+		w:Check(X, -232, L["Vendor price column"], L["Shows what a vendor pays for each item, in green when that is more than the auction price. Sort by it for the profit."],
+			function() return db.showVendor end, function(v)
+				db.showVendor = v and true or false
+				ApplyColumns()
+				Changed()
 			end)
 
 		local unhide = w:Button(L["Show hidden appearances"], 200, function()
