@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Vendor column: what a vendor pays for each item. Shown in green when it is more than the auction price; click the header to sort by profit (vendor price minus auction price). The item tooltip shows the vendor price and the profit too.
+
 ## 1.3.0
 
 - Minimap button (LibDBIcon), so minimap button collectors pick it up. It can be turned off in the settings.

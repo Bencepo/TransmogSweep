@@ -98,6 +98,16 @@ local function Money(copper)
 	return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. c .. "c"
 end
 
+-- What a vendor pays for the item (0: cannot be sold). Entries from older scans get it on demand.
+local function VendorOf(e)
+	if e.vendor == nil then
+		local sell = select(11, GetItemInfo(e.id))
+		if sell == nil then return 0 end -- item data still loading
+		e.vendor = sell
+	end
+	return e.vendor
+end
+
 local function Ago(t)
 	local s = time() - (t or 0)
 	if s < 60 then return L["just now"] end
@@ -613,6 +623,7 @@ do
 		level = function(e) return e.req or 0 end,
 		count = function(e) return e.n or 0 end,
 		price = function(e) return e.price or 0 end,
+		vendor = function(e) return VendorOf(e) - (e.price or 0) end, -- profit when sold to a vendor
 	}
 	local sortGet = SORT_FIELDS.price
 	local sortDesc = false
@@ -953,7 +964,7 @@ local function RecordRecipe(result)
 	if classID ~= RECIPE_CLASS or not MyProfessions()[subID] then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
 	if not info then return false end
-	local name, link, q, _, req, _, _, _, _, tex = GetItemInfo(key.itemID)
+	local name, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
 	if not name or not link then return false end
 	local n = result.totalQuantity or 1
 	scan.listed = scan.listed + n
@@ -964,7 +975,7 @@ local function RecordRecipe(result)
 		e = { kind = "recipe", source = id, id = key.itemID, key = key, link = link,
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon, quality = q or info.quality,
-			class = classID, sub = subID, req = req or 0, price = price, n = 0 }
+			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
 		scan.items[id] = e
 	end
 	e.n = e.n + n
@@ -989,7 +1000,7 @@ local function Record(result)
 	local can = Collectable(source)
 	if can == nil then return false end -- still loading
 	if not can then return true end    -- nothing to collect for you
-	local _, link, q, _, req, _, _, _, _, tex = GetItemInfo(key.itemID)
+	local _, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
 	if not link then return false end
 	if not visual then
 		local ok, sInfo = pcall(TC.GetSourceInfo, source)
@@ -1005,7 +1016,7 @@ local function Record(result)
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon,
 			quality = q or info.quality, inv = inv, class = classID, sub = subID, subName = subName,
-			req = req, price = price, n = 0 }
+			req = req, price = price, vendor = sell or 0, n = 0 }
 		scan.items[source] = e
 	end
 	e.n = e.n + n
@@ -1912,8 +1923,8 @@ UpdateBuyButton = function()
 end
 
 local HEADS = {
-	mog = { name = L["Item"], price = L["Price"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
-	recipe = { name = L["Recipe"], price = L["Price"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
+	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
+	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
 }
 
 local function RedrawRows()
@@ -1947,6 +1958,13 @@ local function RedrawRows()
 			if e.alts and e.alts > 0 then count = count .. " |cffa38fb8+" .. e.alts .. "|r" end
 			row.count:SetText(count)
 			row.price:SetText(Money(e.price))
+			local sell = VendorOf(e)
+			if sell > 0 then
+				row.vendor:SetText(Money(sell))
+				if sell > (e.price or 0) then row.vendor:SetTextColor(0.25, 1, 0.25) else row.vendor:SetTextColor(unpack(C.muted)) end
+			else
+				row.vendor:SetText("")
+			end
 			row.sel:SetShown(e == selected)
 			row:Show()
 		else
@@ -2030,10 +2048,11 @@ end
 local COLUMNS = {
 	-- key, header, right offset, width, justify
 	{ "price", L["Price"], -22, 120, "RIGHT" },
-	{ "count", L["Auctions"], -150, 64, "RIGHT" },
-	{ "level", L["Level"], -222, 40, "RIGHT" },
-	{ "type", L["Type"], -270, 100, "LEFT" },
-	{ "slot", L["Slot"], -378, 100, "LEFT" },
+	{ "vendor", L["Vendor"], -150, 100, "RIGHT" },
+	{ "count", L["Auctions"], -258, 56, "RIGHT" },
+	{ "level", L["Level"], -322, 40, "RIGHT" },
+	{ "type", L["Type"], -370, 90, "LEFT" },
+	{ "slot", L["Slot"], -468, 90, "LEFT" },
 }
 
 -- Debounce typing in search and max-gold boxes (~0.18s) without per-keystroke closures.
@@ -2232,7 +2251,7 @@ local function BuildUI()
 			if s.key == key then
 				s.desc = not s.desc
 			else
-				db.sort = { key = key, desc = key == "count" or key == "level" }
+				db.sort = { key = key, desc = key == "count" or key == "level" or key == "vendor" }
 			end
 			Changed()
 		end)
@@ -2241,7 +2260,7 @@ local function BuildUI()
 	end
 	local nameHead = Header("name", L["Item"], function(h)
 		h:SetPoint("TOPLEFT", 32, -4)
-		h:SetPoint("RIGHT", list, "RIGHT", -486, 0)
+		h:SetPoint("RIGHT", list, "RIGHT", -566, 0)
 	end)
 	nameHead.label:SetJustifyH("LEFT")
 	for _, c in ipairs(COLUMNS) do
@@ -2278,7 +2297,7 @@ local function BuildUI()
 		row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 		row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		row.name:SetPoint("LEFT", 28, 0)
-		row.name:SetPoint("RIGHT", row, "RIGHT", -470, 0)
+		row.name:SetPoint("RIGHT", row, "RIGHT", -550, 0)
 		row.name:SetJustifyH("LEFT")
 		row.name:SetWordWrap(false)
 		for _, c in ipairs(COLUMNS) do
@@ -2306,6 +2325,15 @@ local function BuildUI()
 				if not e.learnable then GameTooltip:AddLine(L["You cannot learn it yet."], 1, 0.25, 0.25) end
 			else
 				GameTooltip:AddLine(L["Appearance not collected"], 0.80, 0.50, 1)
+			end
+			local sell = VendorOf(e)
+			if sell > 0 then
+				local diff = sell - (e.price or 0)
+				if diff > 0 then
+					GameTooltip:AddLine(L["Vendor pays %s: %s profit"]:format(Money(sell), Money(diff)), 0.25, 1, 0.25)
+				else
+					GameTooltip:AddLine(L["Vendor pays %s"]:format(Money(sell)), 0.8, 0.8, 0.8)
+				end
 			end
 			if e.alts and e.alts > 0 then
 				GameTooltip:AddLine(L["%d more listed items have this look."]:format(e.alts), 0.8, 0.8, 0.8)
