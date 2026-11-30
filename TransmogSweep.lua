@@ -53,6 +53,7 @@ local defaults = {
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
 	showVendor = false,  -- vendor price column (off: of little use for most players)
+	maxNet = "off",      -- appearances: most an item may cost after selling it to a vendor (copper), "off": no limit
 }
 
 local db
@@ -107,6 +108,11 @@ local function VendorOf(e)
 		e.vendor = sell
 	end
 	return e.vendor
+end
+
+-- What the item costs after selling it to a vendor (negative: profit).
+local function NetCost(e)
+	return (e.price or 0) - VendorOf(e)
 end
 
 local function Ago(t)
@@ -857,6 +863,7 @@ local function BuildView()
 	local search = (db.search or ""):lower()
 	local searchDeep = #search >= 2
 	local maxPrice = (db.maxGold or 0) * 10000
+	local maxNet = type(db.maxNet) == "number" and db.maxNet or nil
 	local wantTip = queue and not db.tipFallback
 	local failed = asyncVerify.failed
 	local best, sameLook = viewScratch.best, viewScratch.same
@@ -866,6 +873,7 @@ local function BuildView()
 		local slot = not e.pending and SLOT_OF[e.inv]
 		if slot and (db.slot == "all" or slot == db.slot)
 			and (maxPrice <= 0 or e.price <= maxPrice)
+			and (not maxNet or NetCost(e) <= maxNet)
 			and not (db.aboveLevel and (e.req or 0) > level) then
 			local hk = HideKey(e)
 			if not db.hidden[hk]
@@ -880,7 +888,9 @@ local function BuildView()
 							or (searchDeep and LookText(e):find(search, 1, true)))
 						and ColorFits(e) then
 						sameLook[hk] = (sameLook[hk] or 0) + 1
-						if not best[hk] or e.price < best[hk].price then best[hk] = e end
+						-- with a net cost limit the item that costs least after vending it, else the cheapest
+						local b = best[hk]
+						if not b or (maxNet and NetCost(e) < NetCost(b)) or (not maxNet and e.price < b.price) then best[hk] = e end
 					end
 				elseif SourceMissing(e)
 					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
@@ -2496,7 +2506,7 @@ do
 		local UI = _G.LibStub("BencepoUI-1.0")
 		settingsWin = UI:CreateWindow({
 			name = "TransmogSweepSettingsFrame", title = L["TransmogSweep Settings"],
-			subtitle = VERSION, width = 470, height = 360, theme = C, accent = C.accent,
+			subtitle = VERSION, width = 470, height = 400, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint", hint = L["drag to move, changes apply live"],
 			bugUrl = BUG_URL,
 		})
@@ -2524,6 +2534,20 @@ do
 				ApplyColumns()
 				Changed()
 			end)
+		w:Dropdown(X, -262, L["Max cost after vendoring"], 200, {
+			{ "off", L["No limit"] },
+			{ -1000, L["Profit of 10 silver or more"] },
+			{ -100, L["Profit of 1 silver or more"] },
+			{ 0, L["Break even or profit"] },
+			{ 5, L["Up to 5 copper"] },
+			{ 50, L["Up to 50 copper"] },
+			{ 100, L["Up to 1 silver"] },
+			{ 1000, L["Up to 10 silver"] },
+			{ 10000, L["Up to 1 gold"] },
+		}, function() return db.maxNet end, function(v)
+			db.maxNet = v
+			Changed()
+		end, L["Appearances only: lists items whose auction price minus what a vendor pays stays within this. With Unique appearances on, each look shows the item that costs least after selling it. Sort by the vendor column for the profit."])
 
 		local unhide = w:Button(L["Show hidden appearances"], 200, function()
 			wipe(db.hidden)
@@ -2547,7 +2571,7 @@ do
 		w:Check(250, -234, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
-		w:Text(X, -276, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 430)
+		w:Text(X, -318, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 430)
 	end
 
 	local function EnsureSettings()
