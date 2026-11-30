@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - Optional vendor column (off by default, turn it on in the settings): what a vendor pays for each item. Shown in green when it is more than the auction price; click the header to sort by profit (vendor price minus auction price). The item tooltip shows the vendor price and the profit too.
 - Settings > Auction house > "Max cost after vendoring" (no limit by default): lists only appearances whose auction price minus the vendor price stays within the limit, from "Profit of 10 silver or more" and "Break even or profit" up to 1 gold. With Unique appearances on, each look shows the item that costs least after selling it. Thanks to PanoramicPanda for the suggestion.
