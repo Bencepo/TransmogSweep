@@ -6,6 +6,8 @@
 
 ![TransmogSweep in the auction house](https://bencepo.github.io/media/transmogsweep/demo.gif)
 
+![Recipe mode: unlearned recipes for your professions, cheapest first](media/recipes.png)
+
 ## What it does
 
 - **Its own tab.** Next to the tabs of other auction addons, which stay where they are.
