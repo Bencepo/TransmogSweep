@@ -22,7 +22,7 @@ local function Global(name) return _G[name] end
 local floor, min, max = math.floor, math.min, math.max
 local format = string.format
 local tconcat, tremove, tsort = table.concat, table.remove, table.sort
-local ipairs, pairs, pcall, tostring, type, unpack, wipe = ipairs, pairs, pcall, tostring, type, unpack, wipe
+-- ipairs, pairs, pcall, tostring, type, unpack and wipe stay globals: the main chunk is near Lua's 200-locals limit
 local GetTime = GetTime
 
 local VERSION = GetMetadata and GetMetadata(ADDON, "Version") or ""
@@ -644,19 +644,20 @@ end
 -- Pets and mounts (item class 15: subclass 2 companion pets, 5 mounts), account-wide
 ---------------------------------------------------------------------------
 
-local MISC_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Miscellaneous or 15
-local PET_SUBS = { [2] = "pet", [5] = "mount" }
-local PET_KINDS = { { "all", L["Pets & mounts"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] } }
-local PET_KIND_NAMES = { pet = L["Pet"], mount = L["Mount"] }
-local PET_KNOWN_PATTERN
+local Pet = {} -- pets and mounts: constants and checks, one local for the main chunk
+do
+Pet.MISC_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Miscellaneous or 15
+Pet.SUBS = { [2] = "pet", [5] = "mount" }
+Pet.KINDS = { { "all", L["Pets & mounts"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] } }
+Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"] }
 do
 	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
 	fmt = fmt:gsub("%%%d%$", "%%")
-	PET_KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
+	Pet.KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
 end
 
 -- What the pet and mount journals say: true collected, false not, nil no answer.
-local function JournalKnown(itemID, kind)
+function Pet.Journal(itemID, kind)
 	if kind == "pet" and C_PetJournal and C_PetJournal.GetPetInfoByItemID then
 		local ok, species = pcall(function() return select(13, C_PetJournal.GetPetInfoByItemID(itemID)) end)
 		if ok and species and C_PetJournal.GetNumCollectedInfo then
@@ -673,14 +674,14 @@ local function JournalKnown(itemID, kind)
 	return nil
 end
 
-local function PetLineKnown(text)
+local function LineKnown(text)
 	if text:find("|", 1, true) then text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
-	return text == KNOWN_TEXT or text:find(PET_KNOWN_PATTERN) ~= nil
+	return text == KNOWN_TEXT or text:find(Pet.KNOWN_PATTERN) ~= nil
 end
 
 -- Collected or not: the tooltip ("Collected (1/1)", "Already known") or the journal.
 -- Known when either says so. nil: the tooltip is still loading.
-local function PetKnown(itemID, kind)
+function Pet.Known(itemID, kind)
 	local loaded, known = false, false
 	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
 	local raw
@@ -699,7 +700,7 @@ local function PetKnown(itemID, kind)
 					if text == "" or text == RETRIEVING_ITEM_INFO then break end
 					loaded = true
 				end
-				if PetLineKnown(text) then
+				if LineKnown(text) then
 					known = true
 					break
 				end
@@ -715,7 +716,7 @@ local function PetKnown(itemID, kind)
 					if text == "" or text == RETRIEVING_ITEM_INFO then break end
 					loaded = true
 				end
-				if PetLineKnown(text) then
+				if LineKnown(text) then
 					known = true
 					break
 				end
@@ -724,10 +725,11 @@ local function PetKnown(itemID, kind)
 		tip:Hide()
 	end
 	if known then return true end
-	local journal = JournalKnown(itemID, kind)
+	local journal = Pet.Journal(itemID, kind)
 	if journal then return true end
 	if not loaded then return nil end
 	return false
+end
 end
 
 ---------------------------------------------------------------------------
@@ -863,7 +865,7 @@ function asyncVerify.Tick()
 		local e = list[asyncVerify.i]
 		if isPet then
 			if e.ps == nil then
-				local ps = PetKnown(e.id, e.petKind)
+				local ps = Pet.Known(e.id, e.petKind)
 				if ps ~= nil then
 					e.ps = ps
 					failed[e.id] = nil
@@ -976,7 +978,7 @@ local function BuildRecipeView(queue)
 	end
 end
 
-local function BuildPetView(queue)
+function Pet.BuildView(queue)
 	local search = (db.search or ""):lower()
 	local maxPrice = (db.maxGold or 0) * 10000
 	local failed = asyncVerify.failed
@@ -1003,7 +1005,7 @@ local function BuildView()
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
 	if queue then wipe(queue) end
 	if mode == "recipe" or mode == "pet" then
-		if mode == "pet" then BuildPetView(queue) else BuildRecipeView(queue) end
+		if mode == "pet" then Pet.BuildView(queue) else BuildRecipeView(queue) end
 		SortView()
 		dirty = false
 		if queue and queue[1] then asyncVerify.Start() end
@@ -1095,7 +1097,7 @@ do
 			for sub in pairs(MyProfessions()) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
 		elseif scan.mode == "pet" then
 			classes = {}
-			for sub in pairs(PET_SUBS) do classes[#classes + 1] = { classID = MISC_CLASS, subClassID = sub } end
+			for sub in pairs(Pet.SUBS) do classes[#classes + 1] = { classID = Pet.MISC_CLASS, subClassID = sub } end
 		end
 		return { searchString = "", minLevel = 0, maxLevel = 0, filters = BROWSE_FILTERS,
 			itemClassFilters = classes, sorts = SORTS }
@@ -1148,11 +1150,11 @@ local function RecordRecipe(result)
 end
 
 -- One pet or mount of the browse results. Returns false while its item data is still loading.
-local function RecordPet(result)
+function Pet.Record(result)
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
-	local kind = classID == MISC_CLASS and PET_SUBS[subID]
+	local kind = classID == Pet.MISC_CLASS and Pet.SUBS[subID]
 	if not kind then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
 	if not info then return false end
@@ -1178,7 +1180,7 @@ end
 -- One browse result. Returns false while its item data is still loading.
 local function Record(result)
 	if scan.mode == "recipe" then return RecordRecipe(result) end
-	if scan.mode == "pet" then return RecordPet(result) end
+	if scan.mode == "pet" then return Pet.Record(result) end
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
@@ -1401,7 +1403,7 @@ local function ScanTick(now)
 			scan.vi = scan.vi + 1
 			local e = list[scan.vi]
 			if pets then
-				e.ps, e.pending = PetKnown(e.id, e.petKind), nil
+				e.ps, e.pending = Pet.Known(e.id, e.petKind), nil
 			elseif recipes then
 				e.rs, e.pending = RecipeState(e.id), nil
 			else
@@ -1893,7 +1895,7 @@ end
 
 local function ShowSlotMenu(owner)
 	if mode == "pet" then
-		ShowPick(owner, PET_KINDS, db.petKind or "all", function(key)
+		ShowPick(owner, Pet.KINDS, db.petKind or "all", function(key)
 			db.petKind = key
 			Changed()
 		end)
@@ -1973,10 +1975,10 @@ local function Diagnose(e)
 	add("item %s  %s", tostring(e.id), tostring(e.name))
 	if e.kind == "pet" then
 		add("kind=%s class=%s sub=%s", tostring(e.petKind), tostring(e.class), tostring(e.sub))
-		add("state now=%s  journal=%s  listed state=%s", tostring(PetKnown(e.id, e.petKind)), tostring(JournalKnown(e.id, e.petKind)), tostring(e.ps))
+		add("state now=%s  journal=%s  listed state=%s", tostring(Pet.Known(e.id, e.petKind)), tostring(Pet.Journal(e.id, e.petKind)), tostring(e.ps))
 		if C_PetJournal and C_PetJournal.GetPetInfoByItemID then add("GetPetInfoByItemID: %s", call(C_PetJournal.GetPetInfoByItemID, e.id)) end
 		if C_MountJournal and C_MountJournal.GetMountFromItem then add("GetMountFromItem: %s", call(C_MountJournal.GetMountFromItem, e.id)) end
-		add("pattern  KNOWN=%s  PET=%s", KNOWN_TEXT, PET_KNOWN_PATTERN)
+		add("pattern  KNOWN=%s  PET=%s", KNOWN_TEXT, Pet.KNOWN_PATTERN)
 		add("tooltip lines (red marked with !):")
 		for _, l in ipairs(ScanTipLines(e.id)) do
 			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
@@ -2186,7 +2188,7 @@ local function RedrawRows()
 			row.name:SetText(e.name or e.link or "?")
 			row.name:SetTextColor(r or 1, g or 1, b or 1)
 			if e.kind == "pet" then
-				row.slot:SetText(PET_KIND_NAMES[e.petKind] or "")
+				row.slot:SetText(Pet.KIND_NAMES[e.petKind] or "")
 				row.type:SetText(e.subName or "")
 			elseif e.kind == "recipe" then
 				row.slot:SetText(e.profName or "")
@@ -2250,8 +2252,8 @@ local function RedrawChrome()
 	if recipes then
 		slotText = ProfName(db.recipeProf)
 	elseif pets then
-		slotText = PET_KINDS[1][2]
-		for _, k in ipairs(PET_KINDS) do
+		slotText = Pet.KINDS[1][2]
+		for _, k in ipairs(Pet.KINDS) do
 			if k[1] == db.petKind then slotText = k[2] end
 		end
 	else
@@ -3015,7 +3017,7 @@ function coalesce.FlushPets()
 		if ui and ui:IsShown() and not buy.state then Redraw() end
 	end
 end
-local function PetsChanged()
+function Pet.Changed()
 	if coalesce.pets then return end
 	coalesce.pets = true
 	C_Timer.After(0, coalesce.FlushPets)
@@ -3219,11 +3221,11 @@ function handlers.TRANSMOG_COLLECTION_SOURCE_ADDED(source)
 end
 
 handlers.NEW_RECIPE_LEARNED = RecipesChanged
-handlers.NEW_PET_ADDED = PetsChanged
-handlers.NEW_MOUNT_ADDED = PetsChanged
-handlers.COMPANION_LEARNED = PetsChanged
-handlers.COMPANION_UNLEARNED = PetsChanged
-handlers.PET_JOURNAL_PET_DELETED = PetsChanged
+handlers.NEW_PET_ADDED = Pet.Changed
+handlers.NEW_MOUNT_ADDED = Pet.Changed
+handlers.COMPANION_LEARNED = Pet.Changed
+handlers.COMPANION_UNLEARNED = Pet.Changed
+handlers.PET_JOURNAL_PET_DELETED = Pet.Changed
 handlers.LEARNED_SPELL_IN_TAB = RecipesChanged
 handlers.SKILL_LINES_CHANGED = RecipesChanged
 
