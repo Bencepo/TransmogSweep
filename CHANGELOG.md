@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: items with a random suffix ("of the Bear", "of the Eagle" …) were missing from the list. Their collection status is now read with the suffix. The remembered results are reset once, so the first scan after the update takes a little longer. Thanks to cigan666 for the report.
 - Collectibles: a third list next to Appearances and Recipes with the companion pets, mounts and toys on the auction house your account has not collected yet, cheapest first. Filter by pets, mounts or toys with the button in the top row. Collected comes from the item tooltip ("Collected", "Already known"), the pet and mount journals and the toy box.
 - Settings > Auction house > "Max cost after vendoring" takes any amount now: choose "Cost up to" or "Profit of at least" and type the amount, e.g. 10s, 1g 50s or 75c (a plain number counts as silver). Limits set with the old list are kept. Thanks to Blitz1775 for the feedback.
 
