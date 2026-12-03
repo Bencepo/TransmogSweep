@@ -49,7 +49,8 @@ local defaults = {
 	color = "any",
 	maxGold = 0,         -- 0: no price limit
 	search = "",
-	mode = "mog",        -- "mog": appearances, "recipe": recipes for this character's professions
+	mode = "mog",        -- "mog": appearances, "recipe": recipes for this character's professions, "pet": pets and mounts
+	petKind = "all",     -- pets and mounts list: "all", "pet" or "mount"
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
 	showVendor = false,  -- vendor price column (off: of little use for most players)
@@ -73,7 +74,7 @@ local events
 local known = { src = {}, vis = {} } -- collected status, cleared when the collection changes
 local statusText = ""
 local mode = "mog"      -- the list shown: "mog" appearances, "recipe" recipes
-local store = { mog = { items = {}, listed = 0 }, recipe = { items = {}, listed = 0 } }
+local store = { mog = { items = {}, listed = 0 }, recipe = { items = {}, listed = 0 }, pet = { items = {}, listed = 0 } }
 local ERR_DB_ERROR = Global("ERR_AUCTION_DATABASE_ERROR")
 
 local function SyncTicker()
@@ -640,6 +641,96 @@ local function RecipeKnownCache()
 end
 
 ---------------------------------------------------------------------------
+-- Pets and mounts (item class 15: subclass 2 companion pets, 5 mounts), account-wide
+---------------------------------------------------------------------------
+
+local MISC_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Miscellaneous or 15
+local PET_SUBS = { [2] = "pet", [5] = "mount" }
+local PET_KINDS = { { "all", L["Pets & mounts"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] } }
+local PET_KIND_NAMES = { pet = L["Pet"], mount = L["Mount"] }
+local PET_KNOWN_PATTERN
+do
+	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
+	fmt = fmt:gsub("%%%d%$", "%%")
+	PET_KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
+end
+
+-- What the pet and mount journals say: true collected, false not, nil no answer.
+local function JournalKnown(itemID, kind)
+	if kind == "pet" and C_PetJournal and C_PetJournal.GetPetInfoByItemID then
+		local ok, species = pcall(function() return select(13, C_PetJournal.GetPetInfoByItemID(itemID)) end)
+		if ok and species and C_PetJournal.GetNumCollectedInfo then
+			local ok2, num = pcall(C_PetJournal.GetNumCollectedInfo, species)
+			if ok2 and num then return num > 0 end
+		end
+	elseif kind == "mount" and C_MountJournal and C_MountJournal.GetMountFromItem then
+		local ok, mountID = pcall(C_MountJournal.GetMountFromItem, itemID)
+		if ok and mountID and C_MountJournal.GetMountInfoByID then
+			local ok2, collected = pcall(function() return select(11, C_MountJournal.GetMountInfoByID(mountID)) end)
+			if ok2 and collected ~= nil then return collected and true or false end
+		end
+	end
+	return nil
+end
+
+local function PetLineKnown(text)
+	if text:find("|", 1, true) then text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+	return text == KNOWN_TEXT or text:find(PET_KNOWN_PATTERN) ~= nil
+end
+
+-- Collected or not: the tooltip ("Collected (1/1)", "Already known") or the journal.
+-- Known when either says so. nil: the tooltip is still loading.
+local function PetKnown(itemID, kind)
+	local loaded, known = false, false
+	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
+	local raw
+	if getByID then
+		local ok, data = pcall(getByID, itemID)
+		raw = ok and data and data.lines
+	end
+	if raw and raw[1] then
+		local surface = TooltipUtil and TooltipUtil.SurfaceArgs
+		for i = 1, #raw do
+			local line = raw[i]
+			if surface and not line.leftText then pcall(surface, line) end
+			local text = line.leftText
+			if text then
+				if not loaded then
+					if text == "" or text == RETRIEVING_ITEM_INFO then break end
+					loaded = true
+				end
+				if PetLineKnown(text) then
+					known = true
+					break
+				end
+			end
+		end
+	else
+		local tip = OpenScanTip(itemID)
+		for i = 1, tip:NumLines() do
+			local fs = GetScanTipLeft(i)
+			local text = fs and fs:GetText()
+			if text then
+				if not loaded then
+					if text == "" or text == RETRIEVING_ITEM_INFO then break end
+					loaded = true
+				end
+				if PetLineKnown(text) then
+					known = true
+					break
+				end
+			end
+		end
+		tip:Hide()
+	end
+	if known then return true end
+	local journal = JournalKnown(itemID, kind)
+	if journal then return true end
+	if not loaded then return nil end
+	return false
+end
+
+---------------------------------------------------------------------------
 -- The list
 ---------------------------------------------------------------------------
 
@@ -647,7 +738,7 @@ local SortView
 do
 	local SORT_FIELDS = {
 		name = function(e) return e.nameLower or (e.name or ""):lower() end,
-		slot = function(e) return e.inv or e.profName or "" end,
+		slot = function(e) return e.inv or e.profName or e.petKind or "" end,
 		type = function(e)
 			if e.kind == "recipe" then return e.rs and e.rs.skill or 0 end
 			return e.subName or ""
@@ -763,13 +854,27 @@ function asyncVerify.Tick()
 	local list = asyncVerify.list
 	local failed = asyncVerify.failed
 	local isRecipe = asyncVerify.mode == "recipe"
+	local isPet = asyncVerify.mode == "pet"
 	local knownCache = isRecipe and RecipeKnownCache() or nil
 	local stop = debugprofilestop() + 3.5
 	local reqLoad = C_Item and C_Item.RequestLoadItemDataByID
 	while asyncVerify.i < #list and debugprofilestop() < stop do
 		asyncVerify.i = asyncVerify.i + 1
 		local e = list[asyncVerify.i]
-		if isRecipe then
+		if isPet then
+			if e.ps == nil then
+				local ps = PetKnown(e.id, e.petKind)
+				if ps ~= nil then
+					e.ps = ps
+					failed[e.id] = nil
+					if ps then items[e.source] = nil end
+				else
+					failed[e.id] = (failed[e.id] or 0) + 1
+					asyncVerify.hadNil = true
+					if reqLoad then reqLoad(e.id) end
+				end
+			end
+		elseif isRecipe then
 			if e.rs == nil then
 				local rs = RecipeState(e.id)
 				if rs then
@@ -871,14 +976,34 @@ local function BuildRecipeView(queue)
 	end
 end
 
+local function BuildPetView(queue)
+	local search = (db.search or ""):lower()
+	local maxPrice = (db.maxGold or 0) * 10000
+	local failed = asyncVerify.failed
+	for _, e in pairs(items) do
+		if not e.pending
+			and (db.petKind == "all" or db.petKind == e.petKind)
+			and (maxPrice <= 0 or e.price <= maxPrice)
+			and not db.hidden[HideKey(e)]
+			and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true))
+			and not Bought(e) then
+			if e.ps == nil then
+				if queue and (failed[e.id] or 0) < 3 then queue[#queue + 1] = e end
+			elseif e.ps == false then
+				view[#view + 1] = e
+			end
+		end
+	end
+end
+
 local viewScratch = { best = {}, same = {} }
 
 local function BuildView()
 	wipe(view)
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
 	if queue then wipe(queue) end
-	if mode == "recipe" then
-		BuildRecipeView(queue)
+	if mode == "recipe" or mode == "pet" then
+		if mode == "pet" then BuildPetView(queue) else BuildRecipeView(queue) end
 		SortView()
 		dirty = false
 		if queue and queue[1] then asyncVerify.Start() end
@@ -968,6 +1093,9 @@ do
 		if scan.mode == "recipe" then
 			classes = {}
 			for sub in pairs(MyProfessions()) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
+		elseif scan.mode == "pet" then
+			classes = {}
+			for sub in pairs(PET_SUBS) do classes[#classes + 1] = { classID = MISC_CLASS, subClassID = sub } end
 		end
 		return { searchString = "", minLevel = 0, maxLevel = 0, filters = BROWSE_FILTERS,
 			itemClassFilters = classes, sorts = SORTS }
@@ -1019,9 +1147,38 @@ local function RecordRecipe(result)
 	return true
 end
 
+-- One pet or mount of the browse results. Returns false while its item data is still loading.
+local function RecordPet(result)
+	local key, price = result.itemKey, result.minPrice
+	if not key or not key.itemID or not price or price <= 0 then return true end
+	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
+	local kind = classID == MISC_CLASS and PET_SUBS[subID]
+	if not kind then return true end
+	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
+	if not info then return false end
+	local name, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
+	if not name or not link then return false end
+	local n = result.totalQuantity or 1
+	scan.listed = scan.listed + n
+	local id = "p" .. key.itemID
+	local e = scan.items[id]
+	if not e then
+		local itemName = info.itemName or name
+		e = { kind = "pet", petKind = kind, source = id, id = key.itemID, key = key, link = link,
+			name = itemName, nameLower = itemName and itemName:lower() or "",
+			icon = info.iconFileID or tex or icon, quality = q or info.quality, subName = subName,
+			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
+		scan.items[id] = e
+	end
+	e.n = e.n + n
+	if price < e.price then e.price, e.key = price, key end
+	return true
+end
+
 -- One browse result. Returns false while its item data is still loading.
 local function Record(result)
 	if scan.mode == "recipe" then return RecordRecipe(result) end
+	if scan.mode == "pet" then return RecordPet(result) end
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
@@ -1078,6 +1235,8 @@ end
 local function SaveScan()
 	if mode == "recipe" then
 		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey() }
+	elseif mode == "pet" then
+		db.lastPet = { v = 1, at = dataAt, listed = listed, items = items }
 	else
 		db.last = { v = 2, at = dataAt, listed = listed, items = items }
 	end
@@ -1103,6 +1262,8 @@ local function FinishScan(failed)
 		Changed()
 		if mode == "recipe" then
 			SetStatus(L["Scan done: %d recipes to learn among %d recipes listed."]:format(#view, listed))
+		elseif mode == "pet" then
+			SetStatus(L["Scan done: %d pets and mounts to collect among %d listed."]:format(#view, listed))
 		else
 			SetStatus(L["Scan done: %d uncollected appearances among %d items of gear."]:format(#view, listed))
 		end
@@ -1124,7 +1285,8 @@ local function StartScan()
 	wipe(scan)
 	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
-	SetStatus(mode == "recipe" and L["Scanning recipes …"] or L["Scanning weapons and armor …"])
+	SetStatus(mode == "recipe" and L["Scanning recipes …"] or mode == "pet" and L["Scanning pets and mounts …"]
+		or L["Scanning weapons and armor …"])
 	SyncTicker()
 	Redraw()
 end
@@ -1188,7 +1350,17 @@ local function ScanTick(now)
 				return
 			end
 		end
-		if scan.mode == "recipe" then
+		if scan.mode == "pet" then
+			-- pets and mounts: ask each tooltip and the journals whether it is collected
+			scan.phase, scan.verify, scan.vi = "verify", {}, 0
+			for _, e in pairs(scan.items) do
+				e.pending = true
+				scan.verify[#scan.verify + 1] = e
+			end
+			items, listed, dataAt = scan.items, scan.listed, time()
+			scan.shownAt = now
+			dirty = true
+		elseif scan.mode == "recipe" then
 			-- recipes: ask each tooltip whether it is known and can be learned
 			scan.phase, scan.verify, scan.vi = "verify", {}, 0
 			local knownCache = RecipeKnownCache()
@@ -1224,10 +1396,13 @@ local function ScanTick(now)
 		local stop = debugprofilestop() + 3.5
 		local list = scan.verify
 		local recipes = scan.mode == "recipe"
+		local pets = scan.mode == "pet"
 		while scan.vi < #list and debugprofilestop() < stop do
 			scan.vi = scan.vi + 1
 			local e = list[scan.vi]
-			if recipes then
+			if pets then
+				e.ps, e.pending = PetKnown(e.id, e.petKind), nil
+			elseif recipes then
 				e.rs, e.pending = RecipeState(e.id), nil
 			else
 				e.tip, e.pending = TipState(e.id), nil
@@ -1243,7 +1418,12 @@ local function ScanTick(now)
 			dirty = true
 			if not buy.state then Redraw() end
 		end
-		if scan.vi >= #list and recipes then
+		if scan.vi >= #list and pets then
+			for k, e in pairs(scan.items) do
+				if e.ps then scan.items[k] = nil end
+			end
+			FinishScan()
+		elseif scan.vi >= #list and recipes then
 			local knownCache = RecipeKnownCache()
 			for _, e in ipairs(list) do
 				if e.rs and e.rs.known then knownCache[e.id] = true end
@@ -1337,7 +1517,7 @@ local function ReadOffer()
 		Log("no results for %s, asking again", tostring(e.name))
 		return
 	end
-	local recipe = e.kind == "recipe"
+	local recipe = e.kind == "recipe" or e.kind == "pet"
 	for i = 1, total do
 		local info = AH.GetItemSearchResultInfo(key, i)
 		local buyout = info and info.buyoutAmount or 0
@@ -1452,6 +1632,8 @@ local function Purchased(auctionID)
 	if e.visual then db.bought["v" .. e.visual] = time() end
 	if e.kind == "recipe" then
 		Print(L["Bought %s for %s. Use it to learn the recipe."]:format(buy.link, Money(buy.price)))
+	elseif e.kind == "pet" then
+		Print(L["Bought %s for %s. Use it to add it to your collection."]:format(buy.link, Money(buy.price)))
 	else
 		Print(L["Bought %s for %s. Wear it or sell it to a vendor to learn the appearance."]:format(buy.link, Money(buy.price)))
 	end
@@ -1710,6 +1892,13 @@ local function ProfName(key)
 end
 
 local function ShowSlotMenu(owner)
+	if mode == "pet" then
+		ShowPick(owner, PET_KINDS, db.petKind or "all", function(key)
+			db.petKind = key
+			Changed()
+		end)
+		return
+	end
 	if mode == "recipe" then
 		ShowPick(owner, ProfList(), db.recipeProf, function(key)
 			db.recipeProf = key
@@ -1782,6 +1971,20 @@ local function Diagnose(e)
 	end
 	add("TransmogSweep %s  ·  %s", VERSION, (GetLocale and GetLocale()) or "?")
 	add("item %s  %s", tostring(e.id), tostring(e.name))
+	if e.kind == "pet" then
+		add("kind=%s class=%s sub=%s", tostring(e.petKind), tostring(e.class), tostring(e.sub))
+		add("state now=%s  journal=%s  listed state=%s", tostring(PetKnown(e.id, e.petKind)), tostring(JournalKnown(e.id, e.petKind)), tostring(e.ps))
+		if C_PetJournal and C_PetJournal.GetPetInfoByItemID then add("GetPetInfoByItemID: %s", call(C_PetJournal.GetPetInfoByItemID, e.id)) end
+		if C_MountJournal and C_MountJournal.GetMountFromItem then add("GetMountFromItem: %s", call(C_MountJournal.GetMountFromItem, e.id)) end
+		add("pattern  KNOWN=%s  PET=%s", KNOWN_TEXT, PET_KNOWN_PATTERN)
+		add("tooltip lines (red marked with !):")
+		for _, l in ipairs(ScanTipLines(e.id)) do
+			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
+		end
+		add("purchase log:")
+		for _, line in ipairs(log) do add("  %s", line) end
+		return ns.ShowDiag(tconcat(out, "\n"))
+	end
 	if e.kind == "recipe" then
 		local mine = MyProfessions()
 		add("recipe subclass=%s profession=%s rank=%s", tostring(e.sub), tostring(mine[e.sub] and mine[e.sub].name),
@@ -1888,14 +2091,14 @@ local function RowMenu(_, e)
 		rowMenu.buttons = {}
 		local entries = {
 			{ L["Preview"], function(x) if x.link then DressUpItemLink(x.link) end end },
-			{ L["Hide this appearance"], function(x) HideAppearance(x) end, L["Hide this recipe"] },
+			{ L["Hide this appearance"], function(x) HideAppearance(x) end, L["Hide this recipe"], L["Hide this item"] },
 			{ L["Wrong? Show diagnosis"], function(x) Diagnose(x) end },
 		}
 		for i, en in ipairs(entries) do
 			local b = FlatButton(rowMenu, 200, 22)
 			b:SetPoint("TOPLEFT", 8, -28 - (i - 1) * 26)
 			b:SetText(en[1])
-			b.labels = { en[1], en[3] or en[1] }
+			b.labels = { en[1], en[3] or en[1], en[4] or en[1] }
 			b:SetScript("OnClick", function()
 				rowMenu:Hide()
 				if rowMenu.e then en[2](rowMenu.e) end
@@ -1911,7 +2114,7 @@ local function RowMenu(_, e)
 	end
 	rowMenu.e = e
 	rowMenu.title:SetText(e.name or "?")
-	for _, b in ipairs(rowMenu.buttons) do b:SetText(b.labels[e.kind == "recipe" and 2 or 1]) end
+	for _, b in ipairs(rowMenu.buttons) do b:SetText(b.labels[e.kind == "recipe" and 2 or e.kind == "pet" and 3 or 1]) end
 	local x, y = GetCursorPosition()
 	local scale = UIParent:GetEffectiveScale()
 	rowMenu:ClearAllPoints()
@@ -1961,6 +2164,7 @@ end
 local HEADS = {
 	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
 	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
+	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
 }
 
 local function RedrawRows()
@@ -1981,7 +2185,10 @@ local function RedrawRows()
 			if qc then r, g, b = qc.r, qc.g, qc.b end
 			row.name:SetText(e.name or e.link or "?")
 			row.name:SetTextColor(r or 1, g or 1, b or 1)
-			if e.kind == "recipe" then
+			if e.kind == "pet" then
+				row.slot:SetText(PET_KIND_NAMES[e.petKind] or "")
+				row.type:SetText(e.subName or "")
+			elseif e.kind == "recipe" then
 				row.slot:SetText(e.profName or "")
 				local skill = e.rs and e.rs.skill
 				row.type:SetText(skill and (e.learnable and tostring(skill) or ("|cffff4040" .. skill .. "|r")) or "")
@@ -2025,35 +2232,53 @@ local function RedrawChrome()
 		end
 	end
 	local recipes = mode == "recipe"
+	local pets = mode == "pet"
 	if not dataAt and not scan.active then
 		ui.info:SetText(recipes and L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."]
+			or pets and L["No scan yet. Click Scan: it reads pets and mounts only and takes a few seconds."]
 			or L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."])
 	elseif dataAt then
 		ui.info:SetText((recipes and L["%d recipes listed · %d recipes in the scan · scanned %s"]
+			or pets and L["%d pets and mounts listed · %d in the scan · scanned %s"]
 			or L["%d appearances listed · %d items of gear in the scan · scanned %s"]):format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
 	ui.empty:SetText(recipes and L["No recipe left to learn with these filters."] or L["Nothing left to collect with these filters."])
 	ui.empty:SetShown(dataAt ~= nil and #view == 0 and not scan.active)
-	ui.slot:SetText((recipes and ProfName(db.recipeProf) or SlotName(db.slot)) .. "  |cffa335eev|r")
+	local slotText
+	if recipes then
+		slotText = ProfName(db.recipeProf)
+	elseif pets then
+		slotText = PET_KINDS[1][2]
+		for _, k in ipairs(PET_KINDS) do
+			if k[1] == db.petKind then slotText = k[2] end
+		end
+	else
+		slotText = SlotName(db.slot)
+	end
+	ui.slot:SetText(slotText .. "  |cffa335eev|r")
 	ui.color:SetText(ColorName(db.color or "any") .. "  |cffa335eev|r")
 	ui.unique:Sync()
 	ui.class:Sync()
 	ui.learnable:Sync()
-	ui.unique:SetShown(not recipes)
-	ui.class:SetShown(not recipes)
-	ui.color:SetShown(not recipes)
+	local mog = mode == "mog"
+	ui.unique:SetShown(mog)
+	ui.class:SetShown(mog)
+	ui.color:SetShown(mog)
 	ui.learnable:SetShown(recipes)
 	-- the chosen list: tick and accent colour, like the switches
 	local tick = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t "
-	ui.modeMog:SetText((recipes and "" or tick) .. L["Appearances"])
+	ui.modeMog:SetText((mog and tick or "") .. L["Appearances"])
 	ui.modeRecipe:SetText((recipes and tick or "") .. L["Recipes"])
-	ui.modeMog:SetOn(not recipes)
+	ui.modePet:SetText((pets and tick or "") .. L["Pets & Mounts"])
+	ui.modeMog:SetOn(mog)
 	ui.modeRecipe:SetOn(recipes)
+	ui.modePet:SetOn(pets)
 	local locked = scan.active or buy.state == "buying"
-	ui.modeMog:SetEnabled(not locked or not recipes)
+	ui.modeMog:SetEnabled(not locked or mog)
 	ui.modeRecipe:SetEnabled(not locked or recipes)
+	ui.modePet:SetEnabled(not locked or pets)
 	UpdateScanButton()
 	UpdateBuyButton()
 end
@@ -2261,31 +2486,36 @@ local function BuildUI()
 
 	-- second row: the two main filters and the status line
 	-- mode switch: appearances or recipes
-	ui.modeMog = FlatButton(ui, 112, 22)
+	ui.modeMog = FlatButton(ui, 100, 22)
 	ui.modeMog:SetPoint("TOPLEFT", 64, -40)
 	ui.modeMog:SetText(L["Appearances"])
 	ui.modeMog:SetScript("OnClick", function() SetMode("mog") end)
 	Tip(ui.modeMog, L["Appearances"], L["Transmog appearances you have not collected yet."])
-	ui.modeRecipe = FlatButton(ui, 94, 22)
+	ui.modeRecipe = FlatButton(ui, 84, 22)
 	ui.modeRecipe:SetPoint("LEFT", ui.modeMog, "RIGHT", 2, 0)
 	ui.modeRecipe:SetText(L["Recipes"])
 	ui.modeRecipe:SetScript("OnClick", function() SetMode("recipe") end)
 	Tip(ui.modeRecipe, L["Recipes"], L["Recipes for this character's professions it has not learned yet, cheapest first."])
+	ui.modePet = FlatButton(ui, 112, 22)
+	ui.modePet:SetPoint("LEFT", ui.modeRecipe, "RIGHT", 2, 0)
+	ui.modePet:SetText(L["Pets & Mounts"])
+	ui.modePet:SetScript("OnClick", function() SetMode("pet") end)
+	Tip(ui.modePet, L["Pets & Mounts"], L["Pets and mounts your account has not collected yet, cheapest first."])
 
-	ui.unique = FlatToggle(ui, L["Unique appearances"], 170, function() return db.unique end,
+	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
 		function(v) db.unique = v end,
 		L["One row per look: many items share an appearance. Shows the cheapest item for each look you do not have, and hides looks you already know through another item. Off: every item whose own appearance source you lack (completionist)."])
-	ui.unique:SetPoint("LEFT", ui.modeRecipe, "RIGHT", 12, 0)
+	ui.unique:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
 	ui.learnable = FlatToggle(ui, L["Learnable now"], 150, function() return db.learnableOnly end,
 		function(v) db.learnableOnly = v end,
 		L["Only recipes your character can learn right now: skill, level and other requirements met. Off: also recipes for later, their required skill shown in red."])
-	ui.learnable:SetPoint("LEFT", ui.modeRecipe, "RIGHT", 12, 0)
-	ui.class = FlatToggle(ui, L["Usable by my class"], 160, function() return db.classOnly end,
+	ui.learnable:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
+	ui.class = FlatToggle(ui, L["Usable by my class"], 140, function() return db.classOnly end,
 		function(v) db.classOnly = v end,
 		L["Only armor types and weapons your class can wear. Warriors, paladins, hunters and shamans keep both armor types of their level range. Off: everything, e.g. to collect for your alts."])
 	ui.class:SetPoint("LEFT", ui.unique, "RIGHT", 8, 0)
 	ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	ui.color = FlatButton(ui, 140, 22)
+	ui.color = FlatButton(ui, 110, 22)
 	ui.color:SetPoint("LEFT", ui.class, "RIGHT", 8, 0)
 	ui.color:SetScript("OnClick", function(self)
 		ShowPick(self, COLORS, db.color or "any", function(key)
@@ -2386,7 +2616,9 @@ local function BuildUI()
 				GameTooltip:SetItemByID(e.id)
 			end
 			GameTooltip:AddLine(" ")
-			if e.kind == "recipe" then
+			if e.kind == "pet" then
+				GameTooltip:AddLine(e.petKind == "mount" and L["Mount not collected"] or L["Pet not collected"], 0.80, 0.50, 1)
+			elseif e.kind == "recipe" then
 				GameTooltip:AddLine(L["Recipe not learned"], 0.80, 0.50, 1)
 				if not e.learnable then GameTooltip:AddLine(L["You cannot learn it yet."], 1, 0.25, 0.25) end
 			else
@@ -2737,7 +2969,7 @@ local function ClearPending(t)
 	for _, e in pairs(t) do e.pending = nil end
 end
 
-local coalesce = { collection = false, recipes = false }
+local coalesce = { collection = false, recipes = false, pets = false }
 function coalesce.FlushCollection()
 	coalesce.collection = false
 	wipe(known.src)
@@ -2770,6 +3002,24 @@ local function RecipesChanged()
 	C_Timer.After(0, coalesce.FlushRecipes)
 end
 ns.RecipesChanged = RecipesChanged
+
+-- A pet or mount learned (or released): the pets and mounts are asked again.
+function coalesce.FlushPets()
+	coalesce.pets = false
+	wipe(asyncVerify.failed)
+	local petItems = mode == "pet" and items or store.pet.items or {}
+	for _, e in pairs(petItems) do e.ps = nil end
+	if mode == "pet" then
+		if asyncVerify.active and asyncVerify.mode == "pet" then asyncVerify.Cancel() end
+		dirty = true
+		if ui and ui:IsShown() and not buy.state then Redraw() end
+	end
+end
+local function PetsChanged()
+	if coalesce.pets then return end
+	coalesce.pets = true
+	C_Timer.After(0, coalesce.FlushPets)
+end
 
 function handlers.ADDON_LOADED(name)
 	if name ~= ADDON then return end
@@ -2814,9 +3064,20 @@ function handlers.ADDON_LOADED(name)
 	else
 		db.lastRecipe = nil
 	end
-	if db.mode == "recipe" then
-		mode = "recipe"
-		items, listed, dataAt = store.recipe.items, store.recipe.listed, store.recipe.dataAt
+	-- the last pet and mount scan (account-wide)
+	local lp = db.lastPet
+	if lp and lp.v == 1 and lp.items and now - (lp.at or 0) < KEEP_SCAN then
+		for _, e in pairs(lp.items) do
+			e.pending, e.ps = nil, nil -- asked again: something may have been learned
+			e.nameLower = e.nameLower or (e.name or ""):lower()
+		end
+		store.pet.items, store.pet.listed, store.pet.dataAt = lp.items, lp.listed or 0, lp.at
+	else
+		db.lastPet = nil
+	end
+	if db.mode == "recipe" or db.mode == "pet" then
+		mode = db.mode
+		items, listed, dataAt = store[mode].items, store[mode].listed, store[mode].dataAt
 	else
 		db.mode = "mog"
 	end
@@ -2834,7 +3095,7 @@ function handlers.AUCTION_HOUSE_SHOW()
 	for m, st in pairs(store) do
 		if st.dataAt and time() - st.dataAt >= KEEP_SCAN then
 			st.items, st.listed, st.dataAt = {}, 0, nil
-			if m == "recipe" then db.lastRecipe = nil else db.last = nil end
+			if m == "recipe" then db.lastRecipe = nil elseif m == "pet" then db.lastPet = nil else db.last = nil end
 			dirty = true
 		end
 	end
@@ -2854,6 +3115,7 @@ function handlers.AUCTION_HOUSE_CLOSED()
 	ClearPending(scan.items)
 	ClearPending(store.mog.items)
 	ClearPending(store.recipe.items)
+	ClearPending(store.pet.items)
 	if pick then pick:Hide() end
 	if rowMenu then rowMenu:Hide() end
 	if scan.active then
@@ -2957,6 +3219,11 @@ function handlers.TRANSMOG_COLLECTION_SOURCE_ADDED(source)
 end
 
 handlers.NEW_RECIPE_LEARNED = RecipesChanged
+handlers.NEW_PET_ADDED = PetsChanged
+handlers.NEW_MOUNT_ADDED = PetsChanged
+handlers.COMPANION_LEARNED = PetsChanged
+handlers.COMPANION_UNLEARNED = PetsChanged
+handlers.PET_JOURNAL_PET_DELETED = PetsChanged
 handlers.LEARNED_SPELL_IN_TAB = RecipesChanged
 handlers.SKILL_LINES_CHANGED = RecipesChanged
 

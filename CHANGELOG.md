@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pets & Mounts: a third list next to Appearances and Recipes with the companion pets and mounts on the auction house your account has not collected yet, cheapest first. Filter by pets or mounts with the button in the top row. Collected comes from the item tooltip ("Collected", "Already known") and the pet and mount journals.
 - Settings > Auction house > "Max cost after vendoring" takes any amount now: choose "Cost up to" or "Profit of at least" and type the amount, e.g. 10s, 1g 50s or 75c (a plain number counts as silver). Limits set with the old list are kept. Thanks to Blitz1775 for the feedback.
 
 ## 1.4.0
