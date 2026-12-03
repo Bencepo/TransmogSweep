@@ -100,6 +100,31 @@ local function Money(copper)
 	return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. c .. "c"
 end
 
+-- Copper as plain text for an input box: "1g 20s 5c", zeros left out.
+local function PlainMoney(copper)
+	copper = floor(math.abs(copper or 0) + 0.5)
+	local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
+	local parts = {}
+	if g > 0 then parts[#parts + 1] = g .. "g" end
+	if s > 0 then parts[#parts + 1] = s .. "s" end
+	if c > 0 or not parts[1] then parts[#parts + 1] = c .. "c" end
+	return table.concat(parts, " ")
+end
+
+-- "1g 20s 5c", "10s", "75c", "2.5g"; a bare number counts as silver. nil: not readable.
+local function ParseMoney(text)
+	text = ((text or ""):lower():gsub(",", "."):gsub("%s+", ""))
+	if text == "" then return nil end
+	local n = tonumber(text:match("^%d+%.?%d*$") or "")
+	if n then return floor(n * 100 + 0.5) end
+	if (text:gsub("%d+%.?%d*[gsc]", "")) ~= "" then return nil end
+	local total = 0
+	for num, unit in text:gmatch("(%d+%.?%d*)([gsc])") do
+		total = total + tonumber(num) * (unit == "g" and 10000 or unit == "s" and 100 or 1)
+	end
+	return floor(total + 0.5)
+end
+
 -- What a vendor pays for the item (0: cannot be sold). Entries from older scans get it on demand.
 local function VendorOf(e)
 	if e.vendor == nil then
@@ -2534,20 +2559,77 @@ do
 				ApplyColumns()
 				Changed()
 			end)
-		w:Dropdown(X, -262, L["Max cost after vendoring"], 200, {
+		-- max cost after vendoring: a mode and a free amount (stored as copper, negative: profit)
+		local NET_TIP = L["Appearances only: lists items whose auction price minus what a vendor pays stays within this. With Unique appearances on, each look shows the item that costs least after selling it. Sort by the vendor column for the profit."]
+		local function NetMode()
+			local v = db.maxNet
+			if type(v) ~= "number" then return "off" end
+			return v < 0 and "profit" or "cost"
+		end
+		local netMode = w:Dropdown(X, -262, L["Max cost after vendoring"], 140, {
 			{ "off", L["No limit"] },
-			{ -1000, L["Profit of 10 silver or more"] },
-			{ -100, L["Profit of 1 silver or more"] },
-			{ 0, L["Break even or profit"] },
-			{ 5, L["Up to 5 copper"] },
-			{ 50, L["Up to 50 copper"] },
-			{ 100, L["Up to 1 silver"] },
-			{ 1000, L["Up to 10 silver"] },
-			{ 10000, L["Up to 1 gold"] },
-		}, function() return db.maxNet end, function(v)
-			db.maxNet = v
+			{ "cost", L["Cost up to"] },
+			{ "profit", L["Profit of at least"] },
+		}, NetMode, function(v)
+			local amount = type(db.maxNet) == "number" and math.abs(db.maxNet) or 1000
+			if v == "off" then
+				db.maxNet = "off"
+			elseif v == "profit" then
+				db.maxNet = -amount
+			else
+				db.maxNet = amount
+			end
 			Changed()
-		end, L["Appearances only: lists items whose auction price minus what a vendor pays stays within this. With Unique appearances on, each look shows the item that costs least after selling it. Sort by the vendor column for the profit."])
+		end, NET_TIP)
+		local netBox = CreateFrame("EditBox", nil, w, "BackdropTemplate")
+		netBox:SetSize(90, 22)
+		netBox:SetPoint("LEFT", netMode, "RIGHT", 8, 0)
+		Flat(netBox, C.well, C.line)
+		netBox:SetFontObject("GameFontHighlight")
+		netBox:SetTextInsets(8, 8, 0, 0)
+		netBox:SetAutoFocus(false)
+		netBox:SetMaxLetters(16)
+		local function ShowAmount()
+			netBox:SetText(type(db.maxNet) == "number" and PlainMoney(db.maxNet) or "")
+			netBox:SetBackdropBorderColor(C.line[1], C.line[2], C.line[3], 1)
+		end
+		local function ApplyAmount()
+			if NetMode() == "off" then return end
+			local v = ParseMoney(netBox:GetText())
+			if not v then
+				ShowAmount()
+				return
+			end
+			v = NetMode() == "profit" and -v or v
+			if v ~= db.maxNet then
+				db.maxNet = v
+				Changed()
+			end
+			ShowAmount()
+		end
+		netBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+		netBox:SetScript("OnEscapePressed", function(self)
+			ShowAmount()
+			self:ClearFocus()
+		end)
+		netBox:SetScript("OnEditFocusLost", ApplyAmount)
+		netBox:SetScript("OnTextChanged", function(self, user)
+			if not user then return end
+			local ok = ParseMoney(self:GetText()) ~= nil
+			local c = ok and C.accent or { 1, 0.25, 0.25 }
+			self:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+		end)
+		netBox:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine(L["Amount"], 1, 1, 1)
+			GameTooltip:AddLine(L["Any amount, e.g. 10s, 1g 50s or 75c. A plain number counts as silver. Press Enter to apply."], nil, nil, nil, true)
+			GameTooltip:Show()
+		end)
+		netBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		w:OnRefresh(function()
+			netBox:SetShown(NetMode() ~= "off")
+			if not netBox:HasFocus() then ShowAmount() end
+		end)
 
 		local unhide = w:Button(L["Show hidden appearances"], 200, function()
 			wipe(db.hidden)

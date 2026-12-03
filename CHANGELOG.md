@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings > Auction house > "Max cost after vendoring" takes any amount now: choose "Cost up to" or "Profit of at least" and type the amount, e.g. 10s, 1g 50s or 75c (a plain number counts as silver). Limits set with the old list are kept. Thanks to Blitz1775 for the feedback.
+
 ## 1.4.0
 
 - Optional vendor column (off by default, turn it on in the settings): what a vendor pays for each item. Shown in green when it is more than the auction price; click the header to sort by profit (vendor price minus auction price). The item tooltip shows the vendor price and the profit too.
