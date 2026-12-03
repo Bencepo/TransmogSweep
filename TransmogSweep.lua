@@ -49,8 +49,8 @@ local defaults = {
 	color = "any",
 	maxGold = 0,         -- 0: no price limit
 	search = "",
-	mode = "mog",        -- "mog": appearances, "recipe": recipes for this character's professions, "pet": pets and mounts
-	petKind = "all",     -- pets and mounts list: "all", "pet" or "mount"
+	mode = "mog",        -- "mog": appearances, "recipe": recipes for this character's professions, "pet": collectibles
+	petKind = "all",     -- collectibles list: "all", "pet", "mount" or "toy"
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
 	showVendor = false,  -- vendor price column (off: of little use for most players)
@@ -644,12 +644,39 @@ end
 -- Pets and mounts (item class 15: subclass 2 companion pets, 5 mounts), account-wide
 ---------------------------------------------------------------------------
 
-local Pet = {} -- pets and mounts: constants and checks, one local for the main chunk
+local Pet = {} -- collectibles (pets, mounts, toys): constants and checks, one local for the main chunk
 do
 Pet.MISC_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Miscellaneous or 15
 Pet.SUBS = { [2] = "pet", [5] = "mount" }
-Pet.KINDS = { { "all", L["Pets & mounts"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] } }
-Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"] }
+-- toys have no subclass of their own: most are Miscellaneous > Other, some Holiday
+Pet.TOY_SUBS = { [3] = true, [4] = true }
+Pet.KINDS = { { "all", L["All collectibles"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] }, { "toy", L["Toys"] } }
+Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"], toy = L["Toy"] }
+Pet.TOY_TEXT = Global("TOY") or "Toy"
+
+-- Is this item a toy? true, false, or nil while its tooltip is loading.
+function Pet.IsToy(itemID)
+	if C_ToyBox and C_ToyBox.GetToyInfo then
+		local ok, id = pcall(C_ToyBox.GetToyInfo, itemID)
+		if ok and id then return true end
+	end
+	local tip = OpenScanTip(itemID)
+	local result
+	for i = 1, min(tip:NumLines(), 4) do
+		local fs = GetScanTipLeft(i)
+		local text = fs and fs:GetText()
+		if text then
+			if i == 1 and (text == "" or text == RETRIEVING_ITEM_INFO) then break end
+			result = false
+			if text == Pet.TOY_TEXT then
+				result = true
+				break
+			end
+		end
+	end
+	tip:Hide()
+	return result
+end
 do
 	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
 	fmt = fmt:gsub("%%%d%$", "%%")
@@ -670,6 +697,9 @@ function Pet.Journal(itemID, kind)
 			local ok2, collected = pcall(function() return select(11, C_MountJournal.GetMountInfoByID(mountID)) end)
 			if ok2 and collected ~= nil then return collected and true or false end
 		end
+	elseif kind == "toy" and PlayerHasToy then
+		local ok, has = pcall(PlayerHasToy, itemID)
+		if ok and has ~= nil then return has and true or false end
 	end
 	return nil
 end
@@ -1098,6 +1128,7 @@ do
 		elseif scan.mode == "pet" then
 			classes = {}
 			for sub in pairs(Pet.SUBS) do classes[#classes + 1] = { classID = Pet.MISC_CLASS, subClassID = sub } end
+			for sub in pairs(Pet.TOY_SUBS) do classes[#classes + 1] = { classID = Pet.MISC_CLASS, subClassID = sub } end
 		end
 		return { searchString = "", minLevel = 0, maxLevel = 0, filters = BROWSE_FILTERS,
 			itemClassFilters = classes, sorts = SORTS }
@@ -1154,7 +1185,13 @@ function Pet.Record(result)
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
-	local kind = classID == Pet.MISC_CLASS and Pet.SUBS[subID]
+	if classID ~= Pet.MISC_CLASS then return true end
+	local kind = Pet.SUBS[subID]
+	if not kind and Pet.TOY_SUBS[subID] then
+		local toy = Pet.IsToy(key.itemID)
+		if toy == nil then return false end -- tooltip still loading
+		kind = toy and "toy" or nil
+	end
 	if not kind then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
 	if not info then return false end
@@ -1265,7 +1302,7 @@ local function FinishScan(failed)
 		if mode == "recipe" then
 			SetStatus(L["Scan done: %d recipes to learn among %d recipes listed."]:format(#view, listed))
 		elseif mode == "pet" then
-			SetStatus(L["Scan done: %d pets and mounts to collect among %d listed."]:format(#view, listed))
+			SetStatus(L["Scan done: %d collectibles to get among %d listed."]:format(#view, listed))
 		else
 			SetStatus(L["Scan done: %d uncollected appearances among %d items of gear."]:format(#view, listed))
 		end
@@ -1287,7 +1324,7 @@ local function StartScan()
 	wipe(scan)
 	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
-	SetStatus(mode == "recipe" and L["Scanning recipes …"] or mode == "pet" and L["Scanning pets and mounts …"]
+	SetStatus(mode == "recipe" and L["Scanning recipes …"] or mode == "pet" and L["Scanning pets, mounts and toys …"]
 		or L["Scanning weapons and armor …"])
 	SyncTicker()
 	Redraw()
@@ -2237,11 +2274,11 @@ local function RedrawChrome()
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
 		ui.info:SetText(recipes and L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."]
-			or pets and L["No scan yet. Click Scan: it reads pets and mounts only and takes a few seconds."]
+			or pets and L["No scan yet. Click Scan: it reads pets, mounts and toys only and takes a few seconds."]
 			or L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."])
 	elseif dataAt then
 		ui.info:SetText((recipes and L["%d recipes listed · %d recipes in the scan · scanned %s"]
-			or pets and L["%d pets and mounts listed · %d in the scan · scanned %s"]
+			or pets and L["%d collectibles listed · %d items in the scan · scanned %s"]
 			or L["%d appearances listed · %d items of gear in the scan · scanned %s"]):format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
@@ -2273,7 +2310,7 @@ local function RedrawChrome()
 	local tick = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t "
 	ui.modeMog:SetText((mog and tick or "") .. L["Appearances"])
 	ui.modeRecipe:SetText((recipes and tick or "") .. L["Recipes"])
-	ui.modePet:SetText((pets and tick or "") .. L["Pets & Mounts"])
+	ui.modePet:SetText((pets and tick or "") .. L["Collectibles"])
 	ui.modeMog:SetOn(mog)
 	ui.modeRecipe:SetOn(recipes)
 	ui.modePet:SetOn(pets)
@@ -2500,9 +2537,9 @@ local function BuildUI()
 	Tip(ui.modeRecipe, L["Recipes"], L["Recipes for this character's professions it has not learned yet, cheapest first."])
 	ui.modePet = FlatButton(ui, 112, 22)
 	ui.modePet:SetPoint("LEFT", ui.modeRecipe, "RIGHT", 2, 0)
-	ui.modePet:SetText(L["Pets & Mounts"])
+	ui.modePet:SetText(L["Collectibles"])
 	ui.modePet:SetScript("OnClick", function() SetMode("pet") end)
-	Tip(ui.modePet, L["Pets & Mounts"], L["Pets and mounts your account has not collected yet, cheapest first."])
+	Tip(ui.modePet, L["Collectibles"], L["Pets, mounts and toys your account has not collected yet, cheapest first."])
 
 	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
 		function(v) db.unique = v end,
@@ -2619,7 +2656,8 @@ local function BuildUI()
 			end
 			GameTooltip:AddLine(" ")
 			if e.kind == "pet" then
-				GameTooltip:AddLine(e.petKind == "mount" and L["Mount not collected"] or L["Pet not collected"], 0.80, 0.50, 1)
+				GameTooltip:AddLine(e.petKind == "mount" and L["Mount not collected"] or e.petKind == "toy" and L["Toy not collected"]
+					or L["Pet not collected"], 0.80, 0.50, 1)
 			elseif e.kind == "recipe" then
 				GameTooltip:AddLine(L["Recipe not learned"], 0.80, 0.50, 1)
 				if not e.learnable then GameTooltip:AddLine(L["You cannot learn it yet."], 1, 0.25, 0.25) end
@@ -3226,6 +3264,7 @@ handlers.NEW_MOUNT_ADDED = Pet.Changed
 handlers.COMPANION_LEARNED = Pet.Changed
 handlers.COMPANION_UNLEARNED = Pet.Changed
 handlers.PET_JOURNAL_PET_DELETED = Pet.Changed
+handlers.TOYS_UPDATED = Pet.Changed
 handlers.LEARNED_SPELL_IN_TAB = RecipesChanged
 handlers.SKILL_LINES_CHANGED = RecipesChanged
 
