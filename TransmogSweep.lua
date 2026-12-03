@@ -2571,7 +2571,8 @@ do
 			{ "cost", L["Cost up to"] },
 			{ "profit", L["Profit of at least"] },
 		}, NetMode, function(v)
-			local amount = type(db.maxNet) == "number" and math.abs(db.maxNet) or 1000
+			local cur = db.maxNet
+			local amount = type(cur) == "number" and math.abs(cur) or 1000
 			if v == "off" then
 				db.maxNet = "off"
 			elseif v == "profit" then
