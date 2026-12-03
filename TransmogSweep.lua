@@ -682,7 +682,7 @@ end
 -- Collected or not: the tooltip ("Collected (1/1)", "Already known") or the journal.
 -- Known when either says so. nil: the tooltip is still loading.
 function Pet.Known(itemID, kind)
-	local loaded, known = false, false
+	local loaded, said = false, false
 	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
 	local raw
 	if getByID then
@@ -701,7 +701,7 @@ function Pet.Known(itemID, kind)
 					loaded = true
 				end
 				if LineKnown(text) then
-					known = true
+					said = true
 					break
 				end
 			end
@@ -717,14 +717,14 @@ function Pet.Known(itemID, kind)
 					loaded = true
 				end
 				if LineKnown(text) then
-					known = true
+					said = true
 					break
 				end
 			end
 		end
 		tip:Hide()
 	end
-	if known then return true end
+	if said then return true end
 	local journal = Pet.Journal(itemID, kind)
 	if journal then return true end
 	if not loaded then return nil end
