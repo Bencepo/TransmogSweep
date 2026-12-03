@@ -4,6 +4,7 @@
 
 - Collectibles: a third list next to Appearances and Recipes with the companion pets, mounts and toys on the auction house your account has not collected yet, cheapest first. Filter by pets, mounts or toys with the button in the top row. Collected comes from the item tooltip ("Collected", "Already known"), the pet and mount journals and the toy box.
 - Settings > Auction house > "Max cost after vendoring" takes any amount now: choose "Cost up to" or "Profit of at least" and type the amount, e.g. 10s, 1g 50s or 75c (a plain number counts as silver). Limits set with the old list are kept. Thanks to Blitz1775 for the feedback.
+- Fixed: uncollected armor and weapons your current character cannot wear (for example mail on a cloth wearer) were missing from the list. The game reports those as "cannot collect" and shows no collection line in the tooltip; now the collection API decides for them. Thanks to Blitz1775 for the report.
 
 ## 1.4.0
 
