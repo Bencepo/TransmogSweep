@@ -1186,11 +1186,13 @@ function Pet.Record(result)
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	if classID ~= Pet.MISC_CLASS then return true end
+	---@type string|nil
 	local kind = Pet.SUBS[subID]
 	if not kind and Pet.TOY_SUBS[subID] then
 		local toy = Pet.IsToy(key.itemID)
 		if toy == nil then return false end -- tooltip still loading
-		kind = toy and "toy" or nil
+		if not toy then return true end
+		kind = "toy"
 	end
 	if not kind then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
