@@ -254,14 +254,16 @@ local function Collectable(source)
 	local ok, hasData, can = pcall(TC.AccountCanCollectSource, source)
 	if not ok then return true end
 	if not hasData then return nil end
+	---@type boolean|string
+	local verdict = can and true or false
 	if not can and TC.PlayerCanCollectSource then
 		local okP, pData, pCan = pcall(TC.PlayerCanCollectSource, source)
 		local okI, info = pcall(TC.GetSourceInfo, source)
 		if okP and pData and not pCan and okI and type(info) == "table" and info.isCollected == false then
-			can = "api"
+			verdict = "api"
 		end
 	end
-	collectable[source] = can or false
+	collectable[source] = verdict
 	return collectable[source]
 end
 
