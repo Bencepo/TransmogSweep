@@ -244,6 +244,8 @@ end
 
 -- Can your account collect this source at all? The game says no for looks that are
 -- already settled for you (the tooltip then shows no collection line). nil: data not loaded.
+-- Forever also says no for gear the current character cannot wear (mail on a cloth wearer),
+-- even when the item is not collected: then "api", the collection API decides, not the tooltip.
 local collectable = {}
 local function Collectable(source)
 	local c = collectable[source]
@@ -252,7 +254,16 @@ local function Collectable(source)
 	local ok, hasData, can = pcall(TC.AccountCanCollectSource, source)
 	if not ok then return true end
 	if not hasData then return nil end
-	collectable[source] = can and true or false
+	---@type boolean|string
+	local verdict = can and true or false
+	if not can and TC.PlayerCanCollectSource then
+		local okP, pData, pCan = pcall(TC.PlayerCanCollectSource, source)
+		local okI, info = pcall(TC.GetSourceInfo, source)
+		if okP and pData and not pCan and okI and type(info) == "table" and info.isCollected == false then
+			verdict = "api"
+		end
+	end
+	collectable[source] = verdict
 	return collectable[source]
 end
 
@@ -318,13 +329,14 @@ do
 	local scanTip
 	local scanTipLeft = {}
 
-	OpenScanTip = function(itemID)
+	-- item: an item ID, or an item link (random suffix items: "item:ID::::::suffix")
+	OpenScanTip = function(item)
 		if not scanTip then
 			scanTip = CreateFrame("GameTooltip", "TransmogSweepScanTip", nil, "GameTooltipTemplate") --[[@as GameTooltip]]
 		end
 		scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
 		scanTip:ClearLines()
-		scanTip:SetItemByID(itemID)
+		if type(item) == "string" then scanTip:SetHyperlink(item) else scanTip:SetItemByID(item) end
 		return scanTip
 	end
 
@@ -384,7 +396,7 @@ end
 
 -- Read the tooltip verdict directly with early return and zero intermediate tables.
 local function TipState(itemID)
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
+	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
 	if getByID then
 		local ok, data = pcall(getByID, itemID)
 		local raw = ok and data and data.lines
@@ -440,13 +452,13 @@ end
 
 local function LookMissing(e)
 	if Collectable(e.source) == false then return false end
-	if e.tip then return e.tip == "unknown" end
+	if e.tip and e.tip ~= "api" then return e.tip == "unknown" end
 	return not VisualKnown(e)
 end
 
 local function SourceMissing(e)
 	if Collectable(e.source) == false then return false end
-	if e.tip then return e.tip ~= "known" end
+	if e.tip and e.tip ~= "api" then return e.tip ~= "known" end
 	return not SourceKnown(e.source)
 end
 
@@ -924,7 +936,8 @@ function asyncVerify.Tick()
 			end
 		else
 			if e.tip == nil and not db.tipFallback then
-				local tip = TipState(e.id)
+				local tip = TipState(e.suffixLink or e.id)
+				if tip == "known" and e.api then tip = "api" end
 				if tip then
 					e.tip = tip
 					failed[e.id] = nil
@@ -1144,6 +1157,11 @@ end
 local function SourceOf(key, info)
 	local visual, source = TC.GetItemInfo(key.itemID)
 	if source then return source, visual end
+	if (key.itemSuffix or 0) ~= 0 then
+		-- random suffix items ("of the Bear"): the base item ID can have no appearance of its own
+		visual, source = TC.GetItemInfo(("item:%d::::::%d"):format(key.itemID, key.itemSuffix))
+		if source then return source, visual end
+	end
 	local link = info and info.appearanceLink
 	local id = link and tonumber(link:match("transmogappearance:(%d+)"))
 	if id and id > 0 then
@@ -1250,8 +1268,12 @@ local function Record(result)
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon,
 			quality = q or info.quality, inv = inv, class = classID, sub = subID, subName = subName,
-			req = req, price = price, vendor = sell or 0, n = 0 }
+			req = req, price = price, vendor = sell or 0, n = 0, api = can == "api" or nil }
 		scan.items[source] = e
+	end
+	if (key.itemSuffix or 0) ~= 0 and not e.suffixLink then
+		-- the tooltip of the plain item ID shows no collection line for random suffix items
+		e.suffixLink = ("item:%d::::::%d"):format(key.itemID, key.itemSuffix)
 	end
 	e.n = e.n + n
 	if price < e.price then e.price, e.key, e.req = price, key, req end
@@ -1420,7 +1442,7 @@ local function ScanTick(now)
 			-- being checked are left out until they are done.
 			scan.phase, scan.verify, scan.vi, scan.cached = "verify", {}, 0, 0
 			for _, e in pairs(scan.items) do
-				if db.tipCache[e.id] == "known" then
+				if db.tipCache[e.id] == "known" and not e.api then
 					e.tip, scan.cached = "known", scan.cached + 1
 				else
 					e.pending = true
@@ -1446,7 +1468,9 @@ local function ScanTick(now)
 			elseif recipes then
 				e.rs, e.pending = RecipeState(e.id), nil
 			else
-				e.tip, e.pending = TipState(e.id), nil
+				e.tip, e.pending = TipState(e.suffixLink or e.id), nil
+				-- no collection line for gear this character cannot wear: the API decides
+				if e.api and e.tip == "known" then e.tip = "api" end
 			end
 		end
 		if not buy.state then
@@ -2051,7 +2075,7 @@ local function Diagnose(e)
 	add("PlayerHasTransmog(id): %s", call(TC.PlayerHasTransmog, e.id))
 	add("PlayerHasTransmogByItemInfo(id): %s", call(TC.PlayerHasTransmogByItemInfo, e.id))
 	add("AccountCanCollectSource: %s", call(TC.AccountCanCollectSource, e.source))
-	add("listed because: %s", e.tip and ("tooltip " .. e.tip) or "collection API (no tooltip verdict)")
+	add("listed because: %s", (e.tip and e.tip ~= "api") and ("tooltip " .. e.tip) or "collection API (no tooltip verdict)")
 	add("PlayerCanCollectSource: %s", call(TC.PlayerCanCollectSource, e.source))
 	if e.visual then
 		local ok, sources = pcall(TC.GetAllAppearanceSources, e.visual)
@@ -2067,7 +2091,7 @@ local function Diagnose(e)
 		end
 	end
 	add("API says: source %s, look %s", SourceKnown(e.source) and "known" or "missing", VisualKnown(e) and "known" or "missing")
-	add("tooltip now: %s", tostring(TipState(e.id)))
+	add("tooltip now: %s", tostring(TipState(e.suffixLink or e.id)))
 	add("global UNKNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN")))
 	add("global OTHER=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN")))
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))
@@ -3073,7 +3097,12 @@ function handlers.ADDON_LOADED(name)
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
 	db.minimap = db.minimap or {}
-	db.tipCache = db.tipCache or {}  -- itemID -> "known": settled tooltip verdicts
+	-- itemID -> "known": settled tooltip verdicts. Version 2: random suffix items were cached
+	-- as known from a tooltip without collection line, so the old cache is dropped once.
+	if db.tipCacheV ~= 2 then
+		db.tipCache = {}
+		db.tipCacheV = 2
+	end
 	for id, v in pairs(db.tipCache) do
 		if v ~= "known" then db.tipCache[id] = nil end
 	end
