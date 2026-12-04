@@ -1,6 +1,6 @@
 # TransmogSweep
 
-**Collect transmogs from the auction house.** Every transmog appearance on the auction house you have not collected yet, cheapest first, as a tab in the auction house window. Also finds the recipes your character has not learned yet. Buy them top to bottom with one button.
+**Collect transmogs from the auction house.** Every transmog appearance on the auction house you have not collected yet, cheapest first, as a tab in the auction house window. Also finds the recipes your character has not learned yet and the pets, mounts and toys your account is missing. Buy them top to bottom with one button.
 
 **Website and live demo:** https://bencepo.github.io/transmogsweep/
 
@@ -11,16 +11,18 @@
 ## What it does
 
 - **Its own tab.** Next to the tabs of other auction addons, which stay where they are.
-- **Fast scan.** Weapons and armor only, a few seconds, repeat it any time.
-- **What the game says.** Account-wide, exactly as the item tooltip shows "You haven't collected this appearance".
+- **Fast scan.** Only the item classes the list needs, a few seconds, repeat it any time.
+- **What the game says.** Account-wide, exactly as the item tooltip shows "You haven't collected this appearance". Gear your current character cannot wear is checked against your account's collection, so a cloth wearer still finds missing mail and plate.
 - **Unique appearances.** One row per look, the cheapest item. Off: every source you lack.
 - **Filters.** Usable by my class, slot, search, maximum price, hide items above your level.
+- **Cost after vendoring.** Type any limit, e.g. "cost up to 10s" or "profit of at least 50s": auction price minus what a vendor pays. An optional vendor column shows the vendor price and sorts by profit.
 - **Recipes.** A second list: unlearned recipes for your character's professions, cheapest first. "Learnable now" keeps it to what your skill allows today.
+- **Collectibles.** A third list: companion pets, mounts and toys your account has not collected yet, cheapest first.
 - **Buy top to bottom.** "Start buying" checks the first item, the next click buys it, then the next row is checked by itself.
 
 ## How to use
 
-- Open the auction house, click the TransmogSweep tab, pick Appearances or Recipes, press Scan.
+- Open the auction house, click the TransmogSweep tab, pick Appearances, Recipes or Collectibles, press Scan.
 - Ctrl+click previews an item, right-click hides a look, Alt+click shows a diagnosis for bug reports.
 - The minimap button opens the settings; it can be turned off there.
 
