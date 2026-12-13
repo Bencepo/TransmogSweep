@@ -74,7 +74,9 @@ local events
 local known = { src = {}, vis = {} } -- collected status, cleared when the collection changes
 local statusText = ""
 local mode = "mog"      -- the list shown: "mog" appearances, "recipe" recipes
-local store = { mog = { items = {}, listed = 0 }, recipe = { items = {}, listed = 0 }, pet = { items = {}, listed = 0 } }
+-- per list: its last scan, and saveKey, where the saved variables keep it
+local store = { mog = { items = {}, listed = 0, saveKey = "last" }, recipe = { items = {}, listed = 0, saveKey = "lastRecipe" },
+	pet = { items = {}, listed = 0, saveKey = "lastPet" } }
 local ERR_DB_ERROR = Global("ERR_AUCTION_DATABASE_ERROR")
 
 local function SyncTicker()
@@ -99,31 +101,6 @@ local function Money(copper)
 	if GetMoneyString then return GetMoneyString(copper, true) end
 	local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
 	return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. c .. "c"
-end
-
--- Copper as plain text for an input box: "1g 20s 5c", zeros left out.
-local function PlainMoney(copper)
-	copper = floor(math.abs(copper or 0) + 0.5)
-	local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
-	local parts = {}
-	if g > 0 then parts[#parts + 1] = g .. "g" end
-	if s > 0 then parts[#parts + 1] = s .. "s" end
-	if c > 0 or not parts[1] then parts[#parts + 1] = c .. "c" end
-	return table.concat(parts, " ")
-end
-
--- "1g 20s 5c", "10s", "75c", "2.5g"; a bare number counts as silver. nil: not readable.
-local function ParseMoney(text)
-	text = ((text or ""):lower():gsub(",", "."):gsub("%s+", ""))
-	if text == "" then return nil end
-	local n = tonumber(text:match("^%d+%.?%d*$") or "")
-	if n then return floor(n * 100 + 0.5) end
-	if (text:gsub("%d+%.?%d*[gsc]", "")) ~= "" then return nil end
-	local total = 0
-	for num, unit in text:gmatch("(%d+%.?%d*)([gsc])") do
-		total = total + tonumber(num) * (unit == "g" and 10000 or unit == "s" and 100 or 1)
-	end
-	return floor(total + 0.5)
 end
 
 -- What a vendor pays for the item (0: cannot be sold). Entries from older scans get it on demand.
@@ -663,14 +640,22 @@ Pet.SUBS = { [2] = "pet", [5] = "mount" }
 -- toys have no subclass of their own: most are Miscellaneous > Other, some Holiday
 Pet.TOY_SUBS = { [3] = true, [4] = true }
 Pet.KINDS = { { "all", L["All collectibles"] }, { "pet", L["Pets"] }, { "mount", L["Mounts"] }, { "toy", L["Toys"] } }
+Pet.KIND_LABELS = {} -- filter key -> menu label
+for _, k in ipairs(Pet.KINDS) do Pet.KIND_LABELS[k[1]] = k[2] end
 Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"], toy = L["Toy"] }
 Pet.TOY_TEXT = Global("TOY") or "Toy"
+Pet.toy = {} -- itemID -> settled IsToy answer, asked once per session
 
 -- Is this item a toy? true, false, or nil while its tooltip is loading.
 function Pet.IsToy(itemID)
+	local cached = Pet.toy[itemID]
+	if cached ~= nil then return cached end
 	if C_ToyBox and C_ToyBox.GetToyInfo then
 		local ok, id = pcall(C_ToyBox.GetToyInfo, itemID)
-		if ok and id then return true end
+		if ok and id then
+			Pet.toy[itemID] = true
+			return true
+		end
 	end
 	local tip = OpenScanTip(itemID)
 	local result
@@ -687,7 +672,18 @@ function Pet.IsToy(itemID)
 		end
 	end
 	tip:Hide()
+	Pet.toy[itemID] = result
 	return result
+end
+
+-- Collectible kind of an item: "pet", "mount", "toy"; nil: not a collectible; false: tooltip still loading.
+function Pet.KindOf(itemID, classID, subID)
+	if classID ~= Pet.MISC_CLASS then return nil end
+	if Pet.SUBS[subID] then return Pet.SUBS[subID] end
+	if not Pet.TOY_SUBS[subID] then return nil end
+	local toy = Pet.IsToy(itemID)
+	if toy == nil then return false end
+	return toy and "toy" or nil
 end
 do
 	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
@@ -698,16 +694,18 @@ end
 -- What the pet and mount journals say: true collected, false not, nil no answer.
 function Pet.Journal(itemID, kind)
 	if kind == "pet" and C_PetJournal and C_PetJournal.GetPetInfoByItemID then
-		local ok, species = pcall(function() return select(13, C_PetJournal.GetPetInfoByItemID(itemID)) end)
-		if ok and species and C_PetJournal.GetNumCollectedInfo then
+		-- 13th return of GetPetInfoByItemID, shifted by pcall's ok (nil when the call fails)
+		local species = select(14, pcall(C_PetJournal.GetPetInfoByItemID, itemID))
+		if species and C_PetJournal.GetNumCollectedInfo then
 			local ok2, num = pcall(C_PetJournal.GetNumCollectedInfo, species)
 			if ok2 and num then return num > 0 end
 		end
 	elseif kind == "mount" and C_MountJournal and C_MountJournal.GetMountFromItem then
 		local ok, mountID = pcall(C_MountJournal.GetMountFromItem, itemID)
 		if ok and mountID and C_MountJournal.GetMountInfoByID then
-			local ok2, collected = pcall(function() return select(11, C_MountJournal.GetMountInfoByID(mountID)) end)
-			if ok2 and collected ~= nil then return collected and true or false end
+			-- 11th return of GetMountInfoByID, shifted by pcall's ok (nil when the call fails)
+			local collected = select(12, pcall(C_MountJournal.GetMountInfoByID, mountID))
+			if collected ~= nil then return collected and true or false end
 		end
 	elseif kind == "toy" and PlayerHasToy then
 		local ok, has = pcall(PlayerHasToy, itemID)
@@ -723,52 +721,44 @@ end
 
 -- Collected or not: the tooltip ("Collected (1/1)", "Already known") or the journal.
 -- Known when either says so. nil: the tooltip is still loading.
+-- The journal is asked first: it is cheap and settles owned items without a tooltip.
 function Pet.Known(itemID, kind)
-	local loaded, said = false, false
+	if Pet.Journal(itemID, kind) then return true end
 	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
-	local raw
+	local raw, tip
 	if getByID then
 		local ok, data = pcall(getByID, itemID)
 		raw = ok and data and data.lines
 	end
-	if raw and raw[1] then
-		local surface = TooltipUtil and TooltipUtil.SurfaceArgs
-		for i = 1, #raw do
+	if not (raw and raw[1]) then
+		raw = nil
+		tip = OpenScanTip(itemID)
+	end
+	local surface = raw and TooltipUtil and TooltipUtil.SurfaceArgs
+	local loaded, said = false, false
+	for i = 1, raw and #raw or tip:NumLines() do
+		local text
+		if raw then
 			local line = raw[i]
 			if surface and not line.leftText then pcall(surface, line) end
-			local text = line.leftText
-			if text then
-				if not loaded then
-					if text == "" or text == RETRIEVING_ITEM_INFO then break end
-					loaded = true
-				end
-				if LineKnown(text) then
-					said = true
-					break
-				end
-			end
-		end
-	else
-		local tip = OpenScanTip(itemID)
-		for i = 1, tip:NumLines() do
+			text = line.leftText
+		else
 			local fs = GetScanTipLeft(i)
-			local text = fs and fs:GetText()
-			if text then
-				if not loaded then
-					if text == "" or text == RETRIEVING_ITEM_INFO then break end
-					loaded = true
-				end
-				if LineKnown(text) then
-					said = true
-					break
-				end
+			text = fs and fs:GetText()
+		end
+		if text then
+			if not loaded then
+				if text == "" or text == RETRIEVING_ITEM_INFO then break end
+				loaded = true
+			end
+			if LineKnown(text) then
+				said = true
+				break
 			end
 		end
-		tip:Hide()
 	end
+	if tip then tip:Hide() end
 	if said then return true end
-	local journal = Pet.Journal(itemID, kind)
-	if journal then return true end
 	if not loaded then return nil end
 	return false
 end
@@ -888,6 +878,14 @@ function asyncVerify.Cancel()
 	wipe(asyncVerify.list)
 end
 
+-- Tooltip verdict of an appearance entry: random suffix items are read from their suffix link,
+-- and gear this character cannot wear shows no collection line, so the API decides ("api").
+function asyncVerify.EntryTip(e)
+	local tip = TipState(e.suffixLink or e.id)
+	if tip == "known" and e.api then return "api" end
+	return tip
+end
+
 function asyncVerify.Tick()
 	if not asyncVerify.active then return end
 	if scan.active or not ahOpen or asyncVerify.mode ~= mode or not (ui and ui:IsShown()) then
@@ -905,52 +903,45 @@ function asyncVerify.Tick()
 	while asyncVerify.i < #list and debugprofilestop() < stop do
 		asyncVerify.i = asyncVerify.i + 1
 		local e = list[asyncVerify.i]
+		local answered -- nil: nothing to ask; false: no answer yet (data still loading)
 		if isPet then
 			if e.ps == nil then
 				local ps = Pet.Known(e.id, e.petKind)
-				if ps ~= nil then
+				answered = ps ~= nil
+				if answered then
 					e.ps = ps
-					failed[e.id] = nil
 					if ps then items[e.source] = nil end
-				else
-					failed[e.id] = (failed[e.id] or 0) + 1
-					asyncVerify.hadNil = true
-					if reqLoad then reqLoad(e.id) end
 				end
 			end
 		elseif isRecipe then
 			if e.rs == nil then
 				local rs = RecipeState(e.id)
+				answered = rs and true or false
 				if rs then
 					e.rs = rs
-					failed[e.id] = nil
 					if rs.known and knownCache then
 						knownCache[e.id] = true
 						items[e.source] = nil
 					end
-				else
-					failed[e.id] = (failed[e.id] or 0) + 1
-					asyncVerify.hadNil = true
-					if reqLoad then reqLoad(e.id) end
 				end
 			end
-		else
-			if e.tip == nil and not db.tipFallback then
-				local tip = TipState(e.suffixLink or e.id)
-				if tip == "known" and e.api then tip = "api" end
-				if tip then
-					e.tip = tip
-					failed[e.id] = nil
-					if tip == "known" then
-						db.tipCache[e.id] = "known"
-						items[e.source] = nil
-					end
-				else
-					failed[e.id] = (failed[e.id] or 0) + 1
-					asyncVerify.hadNil = true
-					if reqLoad then reqLoad(e.id) end
+		elseif e.tip == nil and not db.tipFallback then
+			local tip = asyncVerify.EntryTip(e)
+			answered = tip and true or false
+			if tip then
+				e.tip = tip
+				if tip == "known" then
+					db.tipCache[e.id] = "known"
+					items[e.source] = nil
 				end
 			end
+		end
+		if answered then
+			failed[e.id] = nil
+		elseif answered == false then
+			failed[e.id] = (failed[e.id] or 0) + 1
+			asyncVerify.hadNil = true
+			if reqLoad then reqLoad(e.id) end
 		end
 	end
 	local now = GetTime()
@@ -1047,8 +1038,9 @@ local function BuildView()
 	wipe(view)
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
 	if queue then wipe(queue) end
-	if mode == "recipe" or mode == "pet" then
-		if mode == "pet" then Pet.BuildView(queue) else BuildRecipeView(queue) end
+	local build = mode == "pet" and Pet.BuildView or mode == "recipe" and BuildRecipeView or nil
+	if build then
+		build(queue)
 		SortView()
 		dirty = false
 		if queue and queue[1] then asyncVerify.Start() end
@@ -1154,12 +1146,13 @@ end
 
 -- The appearance source and visual ID of an auction key: from the item, else from
 -- the auction house's own item data (random suffixes).
-local function SourceOf(key, info)
+-- suffixLink: "item:ID::::::suffix" for random suffix items ("of the Bear"), whose base
+-- item ID can have no appearance of its own.
+local function SourceOf(key, info, suffixLink)
 	local visual, source = TC.GetItemInfo(key.itemID)
 	if source then return source, visual end
-	if (key.itemSuffix or 0) ~= 0 then
-		-- random suffix items ("of the Bear"): the base item ID can have no appearance of its own
-		visual, source = TC.GetItemInfo(("item:%d::::::%d"):format(key.itemID, key.itemSuffix))
+	if suffixLink then
+		visual, source = TC.GetItemInfo(suffixLink)
 		if source then return source, visual end
 	end
 	local link = info and info.appearanceLink
@@ -1171,61 +1164,33 @@ local function SourceOf(key, info)
 	return nil, nil
 end
 
--- One recipe of the browse results. Returns false while its item data is still loading.
-local function RecordRecipe(result)
-	local key, price = result.itemKey, result.minPrice
-	if not key or not key.itemID or not price or price <= 0 then return true end
-	local _, _, _, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
-	if classID ~= RECIPE_CLASS or not MyProfessions()[subID] then return true end
-	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
-	if not info then return false end
-	local name, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
-	if not name or not link then return false end
-	local n = result.totalQuantity or 1
-	scan.listed = scan.listed + n
-	local id = "r" .. key.itemID
-	local e = scan.items[id]
-	if not e then
-		local itemName = info.itemName or name
-		e = { kind = "recipe", source = id, id = key.itemID, key = key, link = link,
-			name = itemName, nameLower = itemName and itemName:lower() or "",
-			icon = info.iconFileID or tex or icon, quality = q or info.quality,
-			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
-		scan.items[id] = e
-	end
-	e.n = e.n + n
-	if price < e.price then e.price, e.key = price, key end
-	return true
-end
-
--- One pet or mount of the browse results. Returns false while its item data is still loading.
-function Pet.Record(result)
+-- One recipe or collectible of the browse results: one row per item ID.
+-- Returns false while its item data is still loading.
+local function RecordPerItem(result)
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
-	if classID ~= Pet.MISC_CLASS then return true end
-	---@type string|nil
-	local kind = Pet.SUBS[subID]
-	if not kind and Pet.TOY_SUBS[subID] then
-		local toy = Pet.IsToy(key.itemID)
-		if toy == nil then return false end -- tooltip still loading
-		if not toy then return true end
-		kind = "toy"
+	local petKind
+	if scan.mode == "pet" then
+		petKind = Pet.KindOf(key.itemID, classID, subID)
+		if petKind == false then return false end -- tooltip still loading
+		if not petKind then return true end
+	elseif classID ~= RECIPE_CLASS or not MyProfessions()[subID] then
+		return true
 	end
-	if not kind then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
 	if not info then return false end
 	local name, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
 	if not name or not link then return false end
 	local n = result.totalQuantity or 1
 	scan.listed = scan.listed + n
-	local id = "p" .. key.itemID
+	local id = (petKind and "p" or "r") .. key.itemID
 	local e = scan.items[id]
 	if not e then
 		local itemName = info.itemName or name
-		e = { kind = "pet", petKind = kind, source = id, id = key.itemID, key = key, link = link,
+		e = { kind = petKind and "pet" or "recipe", petKind = petKind, source = id, id = key.itemID, key = key, link = link,
 			name = itemName, nameLower = itemName and itemName:lower() or "",
-			icon = info.iconFileID or tex or icon, quality = q or info.quality, subName = subName,
+			icon = info.iconFileID or tex or icon, quality = q or info.quality, subName = petKind and subName or nil,
 			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
 		scan.items[id] = e
 	end
@@ -1236,15 +1201,15 @@ end
 
 -- One browse result. Returns false while its item data is still loading.
 local function Record(result)
-	if scan.mode == "recipe" then return RecordRecipe(result) end
-	if scan.mode == "pet" then return Pet.Record(result) end
+	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	if (classID ~= 2 and classID ~= 4) or not SLOT_OF[inv] then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
 	if not info then return false end
-	local source, visual = SourceOf(key, info)
+	local suffixLink = (key.itemSuffix or 0) ~= 0 and ("item:%d::::::%d"):format(key.itemID, key.itemSuffix) or nil
+	local source, visual = SourceOf(key, info, suffixLink)
 	if not source then
 		if not GetItemInfo(key.itemID) then return false end
 		return true -- no appearance of its own
@@ -1271,10 +1236,8 @@ local function Record(result)
 			req = req, price = price, vendor = sell or 0, n = 0, api = can == "api" or nil }
 		scan.items[source] = e
 	end
-	if (key.itemSuffix or 0) ~= 0 and not e.suffixLink then
-		-- the tooltip of the plain item ID shows no collection line for random suffix items
-		e.suffixLink = ("item:%d::::::%d"):format(key.itemID, key.itemSuffix)
-	end
+	-- the tooltip of the plain item ID shows no collection line for random suffix items
+	e.suffixLink = e.suffixLink or suffixLink
 	e.n = e.n + n
 	if price < e.price then e.price, e.key, e.req = price, key, req end
 	return true
@@ -1413,29 +1376,17 @@ local function ScanTick(now)
 				return
 			end
 		end
-		if scan.mode == "pet" then
-			-- pets and mounts: ask each tooltip and the journals whether it is collected
-			scan.phase, scan.verify, scan.vi = "verify", {}, 0
-			for _, e in pairs(scan.items) do
-				e.pending = true
-				scan.verify[#scan.verify + 1] = e
-			end
-			items, listed, dataAt = scan.items, scan.listed, time()
-			scan.shownAt = now
-			dirty = true
-		elseif scan.mode == "recipe" then
+		if scan.mode == "pet" or scan.mode == "recipe" then
 			-- recipes: ask each tooltip whether it is known and can be learned
+			-- collectibles: ask each tooltip and the journals whether it is collected
 			scan.phase, scan.verify, scan.vi = "verify", {}, 0
-			local knownCache = RecipeKnownCache()
+			local knownCache = scan.mode == "recipe" and RecipeKnownCache() or nil
 			for _, e in pairs(scan.items) do
-				if not knownCache[e.id] then
+				if not (knownCache and knownCache[e.id]) then
 					e.pending = true
 					scan.verify[#scan.verify + 1] = e
 				end
 			end
-			items, listed, dataAt = scan.items, scan.listed, time()
-			scan.shownAt = now
-			dirty = true
 		else
 			-- Items the tooltip already called known stay so: only the rest is asked.
 			-- The list shows up right away and fills while the check runs; rows still
@@ -1449,10 +1400,10 @@ local function ScanTick(now)
 					scan.verify[#scan.verify + 1] = e
 				end
 			end
-			items, listed, dataAt = scan.items, scan.listed, time()
-			scan.shownAt = now
-			dirty = true
 		end
+		items, listed, dataAt = scan.items, scan.listed, time()
+		scan.shownAt = now
+		dirty = true
 		if ui and ui:IsShown() and UpdateBuyButton then UpdateBuyButton() end
 	elseif scan.phase == "verify" then
 		-- ask the game's tooltip, about 3.5 ms per frame so frame pacing stays smooth
@@ -1468,9 +1419,7 @@ local function ScanTick(now)
 			elseif recipes then
 				e.rs, e.pending = RecipeState(e.id), nil
 			else
-				e.tip, e.pending = TipState(e.suffixLink or e.id), nil
-				-- no collection line for gear this character cannot wear: the API decides
-				if e.api and e.tip == "known" then e.tip = "api" end
+				e.tip, e.pending = asyncVerify.EntryTip(e), nil
 			end
 		end
 		if not buy.state then
@@ -2042,15 +1991,7 @@ local function Diagnose(e)
 		if C_PetJournal and C_PetJournal.GetPetInfoByItemID then add("GetPetInfoByItemID: %s", call(C_PetJournal.GetPetInfoByItemID, e.id)) end
 		if C_MountJournal and C_MountJournal.GetMountFromItem then add("GetMountFromItem: %s", call(C_MountJournal.GetMountFromItem, e.id)) end
 		add("pattern  KNOWN=%s  PET=%s", KNOWN_TEXT, Pet.KNOWN_PATTERN)
-		add("tooltip lines (red marked with !):")
-		for _, l in ipairs(ScanTipLines(e.id)) do
-			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
-		end
-		add("purchase log:")
-		for _, line in ipairs(log) do add("  %s", line) end
-		return ns.ShowDiag(tconcat(out, "\n"))
-	end
-	if e.kind == "recipe" then
+	elseif e.kind == "recipe" then
 		local mine = MyProfessions()
 		add("recipe subclass=%s profession=%s rank=%s", tostring(e.sub), tostring(mine[e.sub] and mine[e.sub].name),
 			tostring(mine[e.sub] and mine[e.sub].rank))
@@ -2058,6 +1999,8 @@ local function Diagnose(e)
 		add("state now: known=%s canLearn=%s skill=%s", tostring(st and st.known), tostring(st and st.canLearn), tostring(st and st.skill))
 		add("cached known=%s learnableOnly=%s learnable=%s", tostring(RecipeKnownCache()[e.id]), tostring(db.learnableOnly), tostring(e.learnable))
 		add("parser 3  KNOWN=%s  SKILL=%s  PREFIX=%s", KNOWN_TEXT, SKILL_PATTERN, SKILL_PREFIX)
+	end
+	if e.kind == "pet" or e.kind == "recipe" then
 		add("tooltip lines (red marked with !):")
 		for _, l in ipairs(ScanTipLines(e.id)) do
 			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
@@ -2315,10 +2258,7 @@ local function RedrawChrome()
 	if recipes then
 		slotText = ProfName(db.recipeProf)
 	elseif pets then
-		slotText = Pet.KINDS[1][2]
-		for _, k in ipairs(Pet.KINDS) do
-			if k[1] == db.petKind then slotText = k[2] end
-		end
+		slotText = Pet.KIND_LABELS[db.petKind] or Pet.KINDS[1][2]
 	else
 		slotText = SlotName(db.slot)
 	end
@@ -2859,6 +2799,29 @@ do
 			end)
 		-- max cost after vendoring: a mode and a free amount (stored as copper, negative: profit)
 		local NET_TIP = L["Appearances only: lists items whose auction price minus what a vendor pays stays within this. With Unique appearances on, each look shows the item that costs least after selling it. Sort by the vendor column for the profit."]
+		-- Copper as plain text for the amount box: "1g 20s 5c", zeros left out.
+		local function PlainMoney(copper)
+			copper = floor(math.abs(copper or 0) + 0.5)
+			local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
+			local parts = {}
+			if g > 0 then parts[#parts + 1] = g .. "g" end
+			if s > 0 then parts[#parts + 1] = s .. "s" end
+			if c > 0 or not parts[1] then parts[#parts + 1] = c .. "c" end
+			return table.concat(parts, " ")
+		end
+		-- "1g 20s 5c", "10s", "75c", "2.5g"; a bare number counts as silver. nil: not readable.
+		local function ParseMoney(text)
+			text = ((text or ""):lower():gsub(",", "."):gsub("%s+", ""))
+			if text == "" then return nil end
+			local n = tonumber(text:match("^%d+%.?%d*$") or "")
+			if n then return floor(n * 100 + 0.5) end
+			if (text:gsub("%d+%.?%d*[gsc]", "")) ~= "" then return nil end
+			local total = 0
+			for num, unit in text:gmatch("(%d+%.?%d*)([gsc])") do
+				total = total + tonumber(num) * (unit == "g" and 10000 or unit == "s" and 100 or 1)
+			end
+			return floor(total + 0.5)
+		end
 		local function NetMode()
 			local v = db.maxNet
 			if type(v) ~= "number" then return "off" end
@@ -2918,13 +2881,7 @@ do
 			local c = ok and C.accent or { 1, 0.25, 0.25 }
 			self:SetBackdropBorderColor(c[1], c[2], c[3], 1)
 		end)
-		netBox:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:AddLine(L["Amount"], 1, 1, 1)
-			GameTooltip:AddLine(L["Any amount, e.g. 10s, 1g 50s or 75c. A plain number counts as silver. Press Enter to apply."], nil, nil, nil, true)
-			GameTooltip:Show()
-		end)
-		netBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		Tip(netBox, L["Amount"], L["Any amount, e.g. 10s, 1g 50s or 75c. A plain number counts as silver. Press Enter to apply."])
 		w:OnRefresh(function()
 			netBox:SetShown(NetMode() ~= "off")
 			if not netBox:HasFocus() then ShowAmount() end
@@ -3073,7 +3030,7 @@ ns.RecipesChanged = RecipesChanged
 function coalesce.FlushPets()
 	coalesce.pets = false
 	wipe(asyncVerify.failed)
-	local petItems = mode == "pet" and items or store.pet.items or {}
+	local petItems = mode == "pet" and items or store.pet.items
 	for _, e in pairs(petItems) do e.ps = nil end
 	if mode == "pet" then
 		if asyncVerify.active and asyncVerify.mode == "pet" then asyncVerify.Cancel() end
@@ -3163,10 +3120,10 @@ function handlers.AUCTION_HOUSE_SHOW()
 	if events then pcall(events.RegisterEvent, events, "UI_ERROR_MESSAGE") end
 	wipe(asyncVerify.failed)
 	store[mode].items, store[mode].listed, store[mode].dataAt = items, listed, dataAt
-	for m, st in pairs(store) do
+	for _, st in pairs(store) do
 		if st.dataAt and time() - st.dataAt >= KEEP_SCAN then
 			st.items, st.listed, st.dataAt = {}, 0, nil
-			if m == "recipe" then db.lastRecipe = nil elseif m == "pet" then db.lastPet = nil else db.last = nil end
+			db[st.saveKey] = nil
 			dirty = true
 		end
 	end
@@ -3184,9 +3141,7 @@ function handlers.AUCTION_HOUSE_CLOSED()
 	selected = nil
 	ClearPending(items)
 	ClearPending(scan.items)
-	ClearPending(store.mog.items)
-	ClearPending(store.recipe.items)
-	ClearPending(store.pet.items)
+	for _, st in pairs(store) do ClearPending(st.items) end
 	if pick then pick:Hide() end
 	if rowMenu then rowMenu:Hide() end
 	if scan.active then
