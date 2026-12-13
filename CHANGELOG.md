@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Code cleanup, no change in behaviour.
+
 ## 1.5.0
 
 - Collectibles: a third list next to Appearances and Recipes with the companion pets, mounts and toys on the auction house your account has not collected yet, cheapest first. Filter by pets, mounts or toys with the button in the top row. Collected comes from the item tooltip ("Collected", "Already known"), the pet and mount journals and the toy box.
