@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The settings window keeps Show hidden appearances and Forget purchases on top; the settings below are in sections that open and close with a click on their heading (List, Auction house, Recipes, General, Appearance), all closed at first. The window is only as tall as the open sections.
+- Colours of the logo: warm black with the epic purple. Settings > Appearance > Style: Logo, Slate or Graphite; applies after a reload.
+- New command /tsw (or /transmogsweep) opens the settings.
+
 ## 1.5.1
 
 - Code cleanup, no change in behaviour.

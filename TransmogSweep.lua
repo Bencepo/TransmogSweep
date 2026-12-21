@@ -1698,15 +1698,16 @@ local function WonMessage(msg)
 end
 
 ---------------------------------------------------------------------------
--- Look: warlock / void theme, Blizzard tooltip borders tinted fel violet
+-- Look: the logo's warm black with its epic purple, Blizzard tooltip borders tinted violet.
+-- Settings > Appearance swaps the greys (BencepoUI styles) at login.
 ---------------------------------------------------------------------------
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local C = {
-	bg = { 0.050, 0.030, 0.072, 0.97 },
-	panel = { 0.110, 0.060, 0.160, 1 },
-	line = { 0.360, 0.200, 0.500, 1 },
-	well = { 0.025, 0.015, 0.040, 0.92 },
+	bg = { 0.067, 0.055, 0.050, 0.97 },
+	panel = { 0.120, 0.090, 0.110, 1 },
+	line = { 0.330, 0.200, 0.420, 1 },
+	well = { 0.039, 0.031, 0.035, 0.92 },
 	accent = { 0.640, 0.208, 0.933, 1 },   -- #a335ee, the epic purple
 	accentDim = { 0.200, 0.080, 0.300, 1 },
 	text = { 0.950, 0.920, 0.980, 1 },
@@ -2769,29 +2770,48 @@ do
 		local UI = _G.LibStub("BencepoUI-1.0")
 		settingsWin = UI:CreateWindow({
 			name = "TransmogSweepSettingsFrame", title = L["TransmogSweep Settings"],
-			subtitle = VERSION, width = 470, height = 400, theme = C, accent = C.accent,
+			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint", hint = L["drag to move, changes apply live"],
 			bugUrl = BUG_URL,
 		})
 		local w = settingsWin
-		local X = 16
-		w:Header(X, -48, L["List"])
-		w:Check(X, -72, L["Unique appearances"], L["One row per look, the cheapest item that has it. Looks you know through another item are hidden."],
+		local X, R = 16, 250
+
+		-- always visible: the two list actions and how it counts
+		local top = w:Banner(84)
+		local unhide = top:Button(L["Show hidden appearances"], 200, function()
+			wipe(db.hidden)
+			Changed()
+		end, L["Brings back every appearance you hid with a right-click."])
+		unhide:SetPoint("TOPLEFT", 10, -8)
+		local forget = top:Button(L["Forget purchases"], 200, function()
+			wipe(db.bought)
+			Changed()
+		end, L["Lists bought appearances again, e.g. if you sold an item before learning it."])
+		forget:SetPoint("LEFT", unhide, "RIGHT", 8, 0)
+		w:OnRefresh(function()
+			unhide:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
+		end)
+		top:Text(10, -40, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
+
+		-- collapsible sections, all closed at first
+		local sec = w:Section("list", L["List"], 104)
+		sec:Check(X, -8, L["Unique appearances"], L["One row per look, the cheapest item that has it. Looks you know through another item are hidden."],
 			function() return db.unique end, function(v) db.unique = v and true or false Changed() end)
-		w:Check(X, -96, L["Usable by my class"], L["Only armor types and weapons your class can wear."],
+		sec:Check(X, -32, L["Usable by my class"], L["Only armor types and weapons your class can wear."],
 			function() return db.classOnly end, function(v) db.classOnly = v and true or false Changed() end)
-		w:Check(X, -120, L["Hide items above my level"], L["Hides items your character cannot wear yet. Off by default: buying and selling to a vendor learns the look at any level."],
+		sec:Check(X, -56, L["Hide items above my level"], L["Hides items your character cannot wear yet. Off by default: buying and selling to a vendor learns the look at any level."],
 			function() return db.aboveLevel end, function(v) db.aboveLevel = v and true or false Changed() end)
-		w:Check(X, -144, L["Hide what I bought"], L["Bought appearances stay hidden until you learn them (wear the item or sell it to a vendor), at most two weeks."],
+		sec:Check(X, -80, L["Hide what I bought"], L["Bought appearances stay hidden until you learn them (wear the item or sell it to a vendor), at most two weeks."],
 			function() return db.hideBought end, function(v) db.hideBought = v and true or false Changed() end)
 
-		w:Header(X, -184, L["Auction house"])
-		w:Check(X, -208, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
+		sec = w:Section("ah", L["Auction house"], 104)
+		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
 			function() return SmallTab() end, function(v)
 				db.smallTab = v and true or false
 				SizeTab()
 			end)
-		w:Check(X, -232, L["Vendor price column"], L["Shows what a vendor pays for each item, in green when that is more than the auction price. Sort by it for the profit."],
+		sec:Check(X, -32, L["Vendor price column"], L["Shows what a vendor pays for each item, in green when that is more than the auction price. Sort by it for the profit."],
 			function() return db.showVendor end, function(v)
 				db.showVendor = v and true or false
 				ApplyColumns()
@@ -2827,7 +2847,7 @@ do
 			if type(v) ~= "number" then return "off" end
 			return v < 0 and "profit" or "cost"
 		end
-		local netMode = w:Dropdown(X, -262, L["Max cost after vendoring"], 140, {
+		local netMode = sec:Dropdown(X, -58, L["Max cost after vendoring"], 140, {
 			{ "off", L["No limit"] },
 			{ "cost", L["Cost up to"] },
 			{ "profit", L["Profit of at least"] },
@@ -2843,7 +2863,7 @@ do
 			end
 			Changed()
 		end, NET_TIP)
-		local netBox = CreateFrame("EditBox", nil, w, "BackdropTemplate")
+		local netBox = CreateFrame("EditBox", nil, sec, "BackdropTemplate")
 		netBox:SetSize(90, 22)
 		netBox:SetPoint("LEFT", netMode, "RIGHT", 8, 0)
 		Flat(netBox, C.well, C.line)
@@ -2887,29 +2907,22 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
-		local unhide = w:Button(L["Show hidden appearances"], 200, function()
-			wipe(db.hidden)
-			Changed()
-		end, L["Brings back every appearance you hid with a right-click."])
-		unhide:SetPoint("TOPLEFT", 250, -72)
-		local forget = w:Button(L["Forget purchases"], 200, function()
-			wipe(db.bought)
-			Changed()
-		end, L["Lists bought appearances again, e.g. if you sold an item before learning it."])
-		forget:SetPoint("TOPLEFT", 250, -106)
-		w:OnRefresh(function()
-			unhide:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
-		end)
 
-		w:Header(250, -150, L["Recipes"])
-		w:Check(250, -174, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
+		sec = w:Section("recipes", L["Recipes"], 32)
+		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
-		w:Header(250, -210, L["General"])
-		w:Check(250, -234, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
+		sec = w:Section("general", L["General"], 32)
+		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
-		w:Text(X, -318, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 430)
+		sec = w:Section("style", L["Appearance"], 56)
+		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(), function() return db.style or "logo" end, function(v)
+			if v == (db.style or "logo") then return end
+			db.style = v
+			UI:AskReload()
+		end, L["Colours of TransmogSweep's tab and windows. Applies after reloading the interface."])
+		sec:Text(R, -10, L["A new style applies after reloading the interface (/reload)."], 200)
 	end
 
 	local function EnsureSettings()
@@ -2925,6 +2938,11 @@ do
 	function TransmogSweep_OnCompartmentClick()
 		ns.ToggleSettings()
 	end
+
+	-- /tsw (or /transmogsweep) menu, settings or nothing: the settings window
+	SLASH_TRANSMOGSWEEP1 = "/tsw"
+	SLASH_TRANSMOGSWEEP2 = "/transmogsweep"
+	SlashCmdList.TRANSMOGSWEEP = function() ns.ToggleSettings() end
 
 	RegisterMinimap = function()
 		local LibStub = _G.LibStub
@@ -3054,6 +3072,8 @@ function handlers.ADDON_LOADED(name)
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
 	db.minimap = db.minimap or {}
+	-- the player's style (Settings > Appearance) recolours C before any frame is built
+	pcall(function() _G.LibStub("BencepoUI-1.0"):ApplyStyle(C, db.style) end)
 	-- itemID -> "known": settled tooltip verdicts. Version 2: random suffix items were cached
 	-- as known from a tooltip without collection line, so the old cache is dropped once.
 	if db.tipCacheV ~= 2 then

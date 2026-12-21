@@ -27,6 +27,9 @@
     "UIErrorsFrame",
     "UISpecialFrames",
     "UNKNOWNOBJECT",
-    "WorldFrame"
+    "WorldFrame",
+    "SlashCmdList",
+    "SLASH_TRANSMOGSWEEP1",
+    "SLASH_TRANSMOGSWEEP2"
   ]
 }

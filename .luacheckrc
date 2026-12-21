@@ -10,6 +10,9 @@ ignore = { "113", "212/self" }
 globals = {
 	"TransmogSweepDB",
 	"TransmogSweep_OnCompartmentClick",
+	"SLASH_TRANSMOGSWEEP1",
+	"SLASH_TRANSMOGSWEEP2",
+	"SlashCmdList",
 }
 
 exclude_files = { ".release/**", "Libs/**" }
