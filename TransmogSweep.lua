@@ -2907,7 +2907,6 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
-
 		sec = w:Section("recipes", L["Recipes"], 32)
 		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
@@ -2917,8 +2916,9 @@ do
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
 		sec = w:Section("style", L["Appearance"], 56)
-		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(), function() return db.style or "logo" end, function(v)
-			if v == (db.style or "logo") then return end
+		local function CurrentStyle() return db.style or "logo" end
+		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(), CurrentStyle, function(v)
+			if v == CurrentStyle() then return end
 			db.style = v
 			UI:AskReload()
 		end, L["Colours of TransmogSweep's tab and windows. Applies after reloading the interface."])
@@ -2942,7 +2942,7 @@ do
 	-- /tsw (or /transmogsweep) menu, settings or nothing: the settings window
 	SLASH_TRANSMOGSWEEP1 = "/tsw"
 	SLASH_TRANSMOGSWEEP2 = "/transmogsweep"
-	SlashCmdList.TRANSMOGSWEEP = function() ns.ToggleSettings() end
+	SlashCmdList.TRANSMOGSWEEP = ns.ToggleSettings
 
 	RegisterMinimap = function()
 		local LibStub = _G.LibStub
