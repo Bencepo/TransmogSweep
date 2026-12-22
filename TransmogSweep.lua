@@ -2411,7 +2411,7 @@ end
 -- round buttons), the search and filters in two rows under it.
 function ns.ModernLook()
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
-	if not (UI and UI.RoundButton) then return end
+	if not (UI and UI.RoundButton and UI.SkinAHTabs) then return end
 	ui.T = { bg = C.bg, panel = C.panel, line = C.line, well = C.well, text = C.text, muted = C.muted, accent = C.accent }
 	ui.art = UI:Art("TransmogSweep")
 	ui:ClearAllPoints()
@@ -2434,17 +2434,18 @@ function ns.ModernLook()
 	hl:SetHeight(1)
 	hl:SetPoint("BOTTOMLEFT")
 	hl:SetPoint("BOTTOMRIGHT")
-	local glow = UI:ArtTex(head, ui.art, "glow", "BACKGROUND", 90, { C.accent[1], C.accent[2], C.accent[3], 0.3 })
-	glow:SetPoint("CENTER", head, "LEFT", 32, 0)
+	-- logo and name in the middle
+	local name = head:CreateFontString(nil, "OVERLAY")
+	UI:TitleFont(name, "TransmogSweep", 20, "GameFontNormalLarge")
+	name:SetTextColor(C.text[1], C.text[2], C.text[3])
+	name:SetText("TransmogSweep")
+	name:SetPoint("CENTER", head, "CENTER", 23, 1)
 	local logo = head:CreateTexture(nil, "ARTWORK")
 	logo:SetTexture("Interface\\AddOns\\TransmogSweep\\Icons\\logo")
 	logo:SetSize(36, 36)
-	logo:SetPoint("LEFT", 14, 0)
-	local name = head:CreateFontString(nil, "OVERLAY")
-	UI:TitleFont(name, "TransmogSweep", 19, "GameFontNormalLarge")
-	name:SetTextColor(C.text[1], C.text[2], C.text[3])
-	name:SetText("TransmogSweep")
-	name:SetPoint("LEFT", logo, "RIGHT", 10, 1)
+	logo:SetPoint("RIGHT", name, "LEFT", -10, -1)
+	local glow = UI:ArtTex(head, ui.art, "glow", "BACKGROUND", 90, { C.accent[1], C.accent[2], C.accent[3], 0.3 })
+	glow:SetPoint("CENTER", logo, "CENTER")
 	local close = UI:RoundButton(ui, "close", 28, CLOSE or "Close", nil, function()
 		if C_AuctionHouse and C_AuctionHouse.CloseAuctionHouse then C_AuctionHouse.CloseAuctionHouse() else HideUIPanel(AuctionHouseFrame) end
 	end)
@@ -2452,42 +2453,46 @@ function ns.ModernLook()
 	local gear = UI:RoundButton(ui, "gear", 28, L["Settings"], nil, function() ns.ToggleSettings() end)
 	gear:SetPoint("RIGHT", close, "LEFT", -8, 0)
 	ui.gear:Hide()
-	-- the three lists as a segmented control
-	local seg = CreateFrame("Frame", nil, head, "BackdropTemplate")
-	Flat(seg, C.well, C.line)
-	seg:SetHeight(28)
-	seg:SetPoint("LEFT", name, "RIGHT", 22, -1)
-	local x = 3
-	for _, m in ipairs({ { ui.modeMog, "shirt" }, { ui.modeRecipe, "book" }, { ui.modePet, "sparkle" } }) do
-		local b = m[1]
+	-- a row of controls centred in the window
+	local function row(y)
+		local r = CreateFrame("Frame", nil, ui)
+		r:SetHeight(26)
+		r:SetPoint("TOP", ui, "TOP", 0, -HEAD - y)
+		return r
+	end
+	local function addIcon(b, icon)
 		local fs = b:GetFontString()
-		b:SetParent(seg)
-		b:ClearAllPoints()
-		b:SetHeight(22)
 		local ic = b:CreateTexture(nil, "ARTWORK")
-		ic:SetTexture(ui.art .. m[2])
-		ic:SetSize(13, 13)
+		ic:SetTexture(ui.art .. icon)
+		ic:SetSize(14, 14)
 		fs:ClearAllPoints()
-		fs:SetPoint("CENTER", 8, 0)
-		ic:SetPoint("RIGHT", fs, "LEFT", -5, 0)
-		b:SetWidth(math.ceil(fs:GetStringWidth() + 40))
-		b:SetPoint("LEFT", seg, "LEFT", x, 0)
-		x = x + b:GetWidth() + 2
+		fs:SetPoint("CENTER", 9, 0)
+		ic:SetPoint("RIGHT", fs, "LEFT", -6, 0)
+		local restyle = b.Restyle
 		function b:Restyle()
-			local c
-			if self.on then
-				Flat(self, C.accent, C.accent)
-				c = { 1, 1, 1 }
-			else
-				Flat(self, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
-				c = self.hover and C.text or C.muted
-			end
-			fs:SetTextColor(c[1], c[2], c[3])
+			restyle(self)
+			local c = self.on and C.accent or C.text
 			ic:SetVertexColor(c[1], c[2], c[3], 1)
 		end
 		b:Restyle()
 	end
-	-- the scan button with its symbol
+	-- row 1: the three lists, in the look of the buttons under them
+	local modes = row(10)
+	local x = 0
+	for _, m in ipairs({ { ui.modeMog, "shirt" }, { ui.modeRecipe, "book" }, { ui.modePet, "sparkle" } }) do
+		local b = m[1]
+		b:ClearAllPoints()
+		b:SetHeight(26)
+		addIcon(b, m[2])
+		b:SetWidth(math.max(120, math.ceil(b:GetFontString():GetStringWidth() + 48)))
+		b:SetPoint("LEFT", modes, "LEFT", x, 0)
+		x = x + b:GetWidth() + 8
+	end
+	modes:SetWidth(x - 8)
+	-- row 2: Scan, search, slot, max gold
+	local r2 = row(44)
+	ui.scan:ClearAllPoints()
+	ui.scan:SetPoint("LEFT", r2, "LEFT", 0, 0)
 	do
 		local fs = ui.scan:GetFontString()
 		local ic = ui.scan:CreateTexture(nil, "ARTWORK")
@@ -2498,24 +2503,41 @@ function ns.ModernLook()
 		fs:SetPoint("CENTER", 9, 0)
 		ic:SetPoint("RIGHT", fs, "LEFT", -6, 0)
 	end
-	seg:SetWidth(x + 1)
-	-- row 1: Scan, search, slot, max gold; row 2: the switches and the colour
-	ui.scan:ClearAllPoints()
-	ui.scan:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 10)
+	local maxLabel = select(2, ui.maxBox:GetPoint(1))
+	local w2 = ui.scan:GetWidth() + 14 + ui.search:GetWidth() + 10 + ui.slot:GetWidth() + 14
+		+ (maxLabel and maxLabel.GetStringWidth and maxLabel:GetStringWidth() or 60) + 8 + ui.maxBox:GetWidth()
+	r2:SetWidth(math.ceil(w2))
+	-- row 3: the switches and the colour
+	local r3 = row(76)
 	ui.unique:ClearAllPoints()
-	ui.unique:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 42)
+	ui.unique:SetPoint("LEFT", r3, "LEFT", 0, 0)
 	ui.learnable:ClearAllPoints()
-	ui.learnable:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 42)
+	ui.learnable:SetPoint("LEFT", r3, "LEFT", 0, 0)
+	r3:SetWidth(ui.unique:GetWidth() + 8 + ui.class:GetWidth() + 8 + ui.color:GetWidth())
 	ui.list:ClearAllPoints()
-	ui.list:SetPoint("TOPLEFT", 8, -HEAD - 74)
+	ui.list:SetPoint("TOPLEFT", 8, -HEAD - 108)
 	ui.list:SetPoint("BOTTOMRIGHT", -8, BOTTOM)
-	-- the auction house's portrait and frame edge stick out around the tab: hidden while it shows
+	-- the auction house's portrait, frame edge and close button hidden while the tab shows,
+	-- its tabs at the bottom in our look
 	local function blizzParts()
 		local a = AuctionHouseFrame
-		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer } or {}
+		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer, a.CloseButton,
+			_G.AuctionHouseFrameCloseButton } or {}
 	end
-	ui:HookScript("OnShow", function() for _, p in pairs(blizzParts()) do if p.SetAlpha then p:SetAlpha(0) end end end)
-	ui:HookScript("OnHide", function() for _, p in pairs(blizzParts()) do if p.SetAlpha then p:SetAlpha(1) end end end)
+	ui:HookScript("OnShow", function()
+		for _, p in pairs(blizzParts()) do
+			if p.SetAlpha then p:SetAlpha(0) end
+			if p.EnableMouse and p.IsObjectType and p:IsObjectType("Button") then p:EnableMouse(false) end
+		end
+		UI:SkinAHTabs(ui.T, tabButton)
+	end)
+	ui:HookScript("OnHide", function()
+		for _, p in pairs(blizzParts()) do
+			if p.SetAlpha then p:SetAlpha(1) end
+			if p.EnableMouse and p.IsObjectType and p:IsObjectType("Button") then p:EnableMouse(true) end
+		end
+		UI:UnskinAHTabs(tabButton)
+	end)
 end
 
 local function BuildUI()
