@@ -3039,7 +3039,7 @@ do
 
 	local function BuildSettings()
 		local UI = _G.LibStub("BencepoUI-1.0")
-		settingsWin = UI:CreateWindow({
+		settingsWin = UI:CreateWindow({ solid = true,
 			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
 			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint", hint = L["drag to move, changes apply live"],
