@@ -3211,6 +3211,7 @@ do
 	-- /tsw (or /transmogsweep) menu, settings or nothing: the settings window
 	SLASH_TRANSMOGSWEEP1 = "/tsw"
 	SLASH_TRANSMOGSWEEP2 = "/transmogsweep"
+	SLASH_TRANSMOGSWEEP3 = "/ts"
 	SlashCmdList.TRANSMOGSWEEP = ns.ToggleSettings
 
 	RegisterMinimap = function()
