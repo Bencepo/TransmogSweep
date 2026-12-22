@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: the settings toolkit no longer taints the game's popups and Escape menu (blocked actions such as stopping a cast or opening the spellbook).
 - Settings: the options of a section are centred from top to bottom; with one column also from left to right.
 - Settings: switch labels and slider bars always stay inside their section (smaller font or a second line where needed).
 - The auction house's own close button stays, drawn in the tab's round look (closing it from addon code taints the game's panels).
