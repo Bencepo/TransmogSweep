@@ -10,6 +10,7 @@
   ],
   "diagnostics.globals": [
     "AuctionHouseFrame",
+    "AuctionHouseFrameCloseButton",
     "ChatEdit_InsertLink",
     "CreateSettingsButtonInitializer",
     "DressUpItemLink",
@@ -23,13 +24,13 @@
     "RETRIEVING_ITEM_INFO",
     "Settings",
     "SettingsPanel",
+    "SLASH_TRANSMOGSWEEP1",
+    "SLASH_TRANSMOGSWEEP2",
+    "SlashCmdList",
     "TooltipUtil",
     "UIErrorsFrame",
     "UISpecialFrames",
     "UNKNOWNOBJECT",
-    "WorldFrame",
-    "SlashCmdList",
-    "SLASH_TRANSMOGSWEEP1",
-    "SLASH_TRANSMOGSWEEP2"
+    "WorldFrame"
   ]
 }
