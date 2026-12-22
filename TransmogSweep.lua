@@ -3046,7 +3046,7 @@ do
 		settingsWin = UI:CreateWindow({ solid = true,
 			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
 			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
-			db = db, posKey = "settingsPoint", hint = L["drag to move, changes apply live"],
+			db = db, posKey = "settingsPoint",
 			bugUrl = BUG_URL,
 		})
 		local w = settingsWin
