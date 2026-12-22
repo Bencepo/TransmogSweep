@@ -2458,25 +2458,45 @@ function ns.ModernLook()
 	seg:SetHeight(28)
 	seg:SetPoint("LEFT", name, "RIGHT", 22, -1)
 	local x = 3
-	for _, b in ipairs({ ui.modeMog, ui.modeRecipe, ui.modePet }) do
+	for _, m in ipairs({ { ui.modeMog, "shirt" }, { ui.modeRecipe, "book" }, { ui.modePet, "sparkle" } }) do
+		local b = m[1]
 		local fs = b:GetFontString()
 		b:SetParent(seg)
 		b:ClearAllPoints()
 		b:SetHeight(22)
-		b:SetWidth(math.ceil(fs:GetStringWidth() + 24))
+		local ic = b:CreateTexture(nil, "ARTWORK")
+		ic:SetTexture(ui.art .. m[2])
+		ic:SetSize(13, 13)
+		fs:ClearAllPoints()
+		fs:SetPoint("CENTER", 8, 0)
+		ic:SetPoint("RIGHT", fs, "LEFT", -5, 0)
+		b:SetWidth(math.ceil(fs:GetStringWidth() + 40))
 		b:SetPoint("LEFT", seg, "LEFT", x, 0)
 		x = x + b:GetWidth() + 2
 		function b:Restyle()
+			local c
 			if self.on then
 				Flat(self, C.accent, C.accent)
-				fs:SetTextColor(1, 1, 1)
+				c = { 1, 1, 1 }
 			else
 				Flat(self, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
-				local c = self.hover and C.text or C.muted
-				fs:SetTextColor(c[1], c[2], c[3])
+				c = self.hover and C.text or C.muted
 			end
+			fs:SetTextColor(c[1], c[2], c[3])
+			ic:SetVertexColor(c[1], c[2], c[3], 1)
 		end
 		b:Restyle()
+	end
+	-- the scan button with its symbol
+	do
+		local fs = ui.scan:GetFontString()
+		local ic = ui.scan:CreateTexture(nil, "ARTWORK")
+		ic:SetTexture(ui.art .. "scan")
+		ic:SetSize(14, 14)
+		ic:SetVertexColor(1, 1, 1, 1)
+		fs:ClearAllPoints()
+		fs:SetPoint("CENTER", 9, 0)
+		ic:SetPoint("RIGHT", fs, "LEFT", -6, 0)
 	end
 	seg:SetWidth(x + 1)
 	-- row 1: Scan, search, slot, max gold; row 2: the switches and the colour
@@ -2921,10 +2941,17 @@ local function BuildUI()
 	ui.headSep = sep
 
 	-- list or gallery
-	ui.viewList = FlatButton(ui, 60, 22)
-	ui.viewList:SetText(L["List"])
-	ui.viewGallery = FlatButton(ui, 70, 22)
-	ui.viewGallery:SetText(L["Gallery"])
+	-- list or gallery: two symbols, the name on hover
+	ui.viewList = FlatButton(ui, 30, 26)
+	ui.viewGallery = FlatButton(ui, 30, 26)
+	for _, v in ipairs({ { ui.viewList, "list", L["List"] }, { ui.viewGallery, "grid", L["Gallery"] } }) do
+		local ic = v[1]:CreateTexture(nil, "ARTWORK")
+		ic:SetTexture("Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\" .. v[2])
+		ic:SetSize(16, 16)
+		ic:SetPoint("CENTER")
+		v[1].ic = ic
+		Tip(v[1], v[3], nil)
+	end
 	ui.viewGallery:SetPoint("RIGHT", ui.buy, "LEFT", -12, 0)
 	ui.viewList:SetPoint("RIGHT", ui.viewGallery, "LEFT", -2, 0)
 	ui.info:SetPoint("RIGHT", ui.viewList, "LEFT", -12, 0)
@@ -2932,6 +2959,10 @@ local function BuildUI()
 	local function ShowView()
 		ui.viewList:SetOn(not db.gallery)
 		ui.viewGallery:SetOn(db.gallery and true or false)
+		for _, b in ipairs({ ui.viewList, ui.viewGallery }) do
+			local c = b.on and C.accent or C.muted
+			b.ic:SetVertexColor(c[1], c[2], c[3], 1)
+		end
 	end
 	ui.viewList:SetScript("OnClick", function() db.gallery = false offset = 0 ShowView() Layout() Redraw() end)
 	ui.viewGallery:SetScript("OnClick", function() db.gallery = true offset = 0 ShowView() Layout() Redraw() end)

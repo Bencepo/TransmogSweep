@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- List and Gallery as symbols, Appearances / Recipes / Collectibles and Scan with symbols.
 - The tab in the menu look: it covers the auction house's frame with a header of its own (logo, name, Appearances / Recipes / Collectibles as a segmented control, settings and close as round buttons), search and filters in two rows under it.
 - New: Gallery view, large icons with name and price; List and Gallery switch at the bottom. Gallery is the default. Same clicks and tooltips as the rows.
 - Section titles are centred; dropdowns stay inside the window (a long choice uses a smaller font) and show a chevron.
