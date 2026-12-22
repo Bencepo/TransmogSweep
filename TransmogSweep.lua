@@ -54,6 +54,7 @@ local defaults = {
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
 	showVendor = false,  -- vendor price column (off: of little use for most players)
+	gallery = true,      -- the list as a gallery of large icons (off: rows with columns)
 	maxNet = "off",      -- appearances: most an item may cost after selling it to a vendor (copper), "off": no limit
 }
 
@@ -2182,6 +2183,13 @@ local HEADS = {
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
+	if ui.tiles and db.gallery then
+		for _, row in ipairs(ui.rows) do row:Hide() end
+		for i, t in ipairs(ui.tiles) do ns.DrawTile(t, i <= rowsShown and view[offset + i] or nil) end
+		return
+	elseif ui.tiles then
+		for _, t in ipairs(ui.tiles) do t:Hide() end
+	end
 	for i, row in ipairs(ui.rows) do
 		local e = i <= rowsShown and view[offset + i]
 		row.e = e or nil
@@ -2313,6 +2321,7 @@ ns.Redraw = function() Redraw() end
 local function Layout()
 	local h = ui.list:GetHeight()
 	rowsShown = max(3, min(MAX_ROWS, floor((h - 30) / ROW_HEIGHT)))
+	if ui.tiles then ns.LayoutGallery() end
 end
 
 local COLUMNS = {
@@ -2395,6 +2404,98 @@ function debounce.OnMax()
 	end
 	debounce.maxActive = false
 	if debounce.maxDue > 0 then debounce.ApplyMax() end
+end
+
+-- The menu look (every style but Blizzard's): the tab covers the auction house's frame with a
+-- header of its own (logo, name, the three lists as a segmented control, settings and close as
+-- round buttons), the search and filters in two rows under it.
+function ns.ModernLook()
+	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	if not (UI and UI.RoundButton) then return end
+	ui.T = { bg = C.bg, panel = C.panel, line = C.line, well = C.well, text = C.text, muted = C.muted, accent = C.accent }
+	ui.art = UI:Art("TransmogSweep")
+	ui:ClearAllPoints()
+	ui:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 0, 0)
+	ui:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", 0, 0)
+	local edge = CreateFrame("Frame", nil, ui, "BackdropTemplate")
+	edge:SetAllPoints()
+	edge:SetFrameLevel(ui:GetFrameLevel())
+	Flat(edge, { 0, 0, 0, 0 }, C.line)
+	local HEAD = 56
+	local head = CreateFrame("Frame", nil, ui)
+	head:SetPoint("TOPLEFT", 1, -1)
+	head:SetPoint("TOPRIGHT", -1, -1)
+	head:SetHeight(HEAD - 1)
+	local shade = head:CreateTexture(nil, "BACKGROUND")
+	shade:SetAllPoints()
+	shade:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], 0.6)
+	local hl = head:CreateTexture(nil, "ARTWORK")
+	hl:SetColorTexture(C.line[1], C.line[2], C.line[3], 1)
+	hl:SetHeight(1)
+	hl:SetPoint("BOTTOMLEFT")
+	hl:SetPoint("BOTTOMRIGHT")
+	local glow = UI:ArtTex(head, ui.art, "glow", "BACKGROUND", 90, { C.accent[1], C.accent[2], C.accent[3], 0.3 })
+	glow:SetPoint("CENTER", head, "LEFT", 32, 0)
+	local logo = head:CreateTexture(nil, "ARTWORK")
+	logo:SetTexture("Interface\\AddOns\\TransmogSweep\\Icons\\logo")
+	logo:SetSize(36, 36)
+	logo:SetPoint("LEFT", 14, 0)
+	local name = head:CreateFontString(nil, "OVERLAY")
+	UI:TitleFont(name, "TransmogSweep", 19, "GameFontNormalLarge")
+	name:SetTextColor(C.text[1], C.text[2], C.text[3])
+	name:SetText("TransmogSweep")
+	name:SetPoint("LEFT", logo, "RIGHT", 10, 1)
+	local close = UI:RoundButton(ui, "close", 28, CLOSE or "Close", nil, function()
+		if C_AuctionHouse and C_AuctionHouse.CloseAuctionHouse then C_AuctionHouse.CloseAuctionHouse() else HideUIPanel(AuctionHouseFrame) end
+	end)
+	close:SetPoint("RIGHT", head, "RIGHT", -12, 0)
+	local gear = UI:RoundButton(ui, "gear", 28, L["Settings"], nil, function() ns.ToggleSettings() end)
+	gear:SetPoint("RIGHT", close, "LEFT", -8, 0)
+	ui.gear:Hide()
+	-- the three lists as a segmented control
+	local seg = CreateFrame("Frame", nil, head, "BackdropTemplate")
+	Flat(seg, C.well, C.line)
+	seg:SetHeight(28)
+	seg:SetPoint("LEFT", name, "RIGHT", 22, -1)
+	local x = 3
+	for _, b in ipairs({ ui.modeMog, ui.modeRecipe, ui.modePet }) do
+		local fs = b:GetFontString()
+		b:SetParent(seg)
+		b:ClearAllPoints()
+		b:SetHeight(22)
+		b:SetWidth(math.ceil(fs:GetStringWidth() + 24))
+		b:SetPoint("LEFT", seg, "LEFT", x, 0)
+		x = x + b:GetWidth() + 2
+		function b:Restyle()
+			if self.on then
+				Flat(self, C.accent, C.accent)
+				fs:SetTextColor(1, 1, 1)
+			else
+				Flat(self, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
+				local c = self.hover and C.text or C.muted
+				fs:SetTextColor(c[1], c[2], c[3])
+			end
+		end
+		b:Restyle()
+	end
+	seg:SetWidth(x + 1)
+	-- row 1: Scan, search, slot, max gold; row 2: the switches and the colour
+	ui.scan:ClearAllPoints()
+	ui.scan:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 10)
+	ui.unique:ClearAllPoints()
+	ui.unique:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 42)
+	ui.learnable:ClearAllPoints()
+	ui.learnable:SetPoint("TOPLEFT", ui, "TOPLEFT", 12, -HEAD - 42)
+	ui.list:ClearAllPoints()
+	ui.list:SetPoint("TOPLEFT", 8, -HEAD - 74)
+	ui.list:SetPoint("BOTTOMRIGHT", -8, BOTTOM)
+	-- the auction house's portrait and frame edge stick out around the tab: hidden while it shows
+	local function blizzParts()
+		local a = AuctionHouseFrame
+		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer } or {}
+	end
+	ui:HookScript("OnShow", function() for _, p in pairs(blizzParts()) do if p.SetAlpha then p:SetAlpha(0) end end end)
+	ui:HookScript("OnHide", function() for _, p in pairs(blizzParts()) do if p.SetAlpha then p:SetAlpha(1) end end end)
 end
 
 local function BuildUI()
@@ -2519,6 +2620,7 @@ local function BuildUI()
 		gear:HookScript("OnLeave", function() gi:SetVertexColor(C.muted[1], C.muted[2], C.muted[3]) end)
 	end
 	gear:SetScript("OnClick", function() ns.ToggleSettings() end)
+	ui.gear = gear
 	Tip(gear, L["Settings"], nil)
 
 	-- second row: the two main filters and the status line
@@ -2701,7 +2803,8 @@ local function BuildUI()
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, delta)
 		local maxOffset = max(#view - rowsShown, 0)
-		local nextOffset = max(0, min(offset - delta * 3, maxOffset))
+		local step = db.gallery and ui.galleryCols or 3
+		local nextOffset = max(0, min(offset - delta * step, maxOffset))
 		if nextOffset == offset then return end
 		offset = nextOffset
 		RedrawRows()
@@ -2750,6 +2853,90 @@ local function BuildUI()
 	ui.info:SetJustifyH("LEFT")
 	ui.info:SetTextColor(unpack(C.muted))
 
+	-- the gallery: large icons with name and price; the rows' tooltip and clicks
+	ui.tiles = {}
+	for i = 1, 60 do
+		local t = CreateFrame("Button", nil, list, "BackdropTemplate")
+		t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		Flat(t, C.panel, C.line)
+		t.icon = t:CreateTexture(nil, "ARTWORK")
+		t.icon:SetSize(44, 44)
+		t.icon:SetPoint("TOP", 0, -10)
+		t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -6)
+		t.name:SetPoint("LEFT", 6, 0)
+		t.name:SetPoint("RIGHT", -6, 0)
+		t.name:SetHeight(24)
+		t.name:SetJustifyV("TOP")
+		t.name:SetWordWrap(true)
+		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		t.price:SetPoint("BOTTOM", 0, 8)
+		t:SetScript("OnEnter", ui.rows[1]:GetScript("OnEnter"))
+		t:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		t:SetScript("OnClick", ui.rows[1]:GetScript("OnClick"))
+		t:HookScript("OnEnter", function(self) self:SetBackdropBorderColor(unpack(C.accent)) end)
+		t:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(unpack(self.e and self.e == selected and C.accent or C.line)) end)
+		t:Hide()
+		ui.tiles[i] = t
+	end
+	function ns.DrawTile(t, e)
+		t.e = e
+		if not e then t:Hide() return end
+		t.icon:SetTexture(e.icon)
+		local q = e.quality
+		if not q then
+			q = select(3, GetItemInfo(e.id))
+			e.quality = q
+		end
+		local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+		t.name:SetText(e.name or e.link or "?")
+		if qc then t.name:SetTextColor(qc.r, qc.g, qc.b) else t.name:SetTextColor(1, 1, 1) end
+		t.price:SetText(Money(e.price))
+		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
+		t:Show()
+	end
+	function ns.LayoutGallery()
+		local on = db.gallery and true or false
+		for _, h in pairs(ui.headers) do h:SetShown(not on) end
+		if ui.headSep then ui.headSep:SetShown(not on) end
+		if not on then ApplyColumns() return end
+		local TW, TH, GAP = 118, 118, 8
+		local w, h = ui.list:GetWidth() - 24, ui.list:GetHeight() - 16
+		local cols = max(1, floor((w + GAP) / (TW + GAP)))
+		local tileRows = max(1, floor((h + GAP) / (TH + GAP)))
+		cols = min(cols, #ui.tiles)
+		tileRows = min(tileRows, floor(#ui.tiles / cols))
+		ui.galleryCols = cols
+		rowsShown = cols * tileRows
+		local tw = floor((w - (cols - 1) * GAP) / cols)
+		for i, t in ipairs(ui.tiles) do
+			local c, r = (i - 1) % cols, floor((i - 1) / cols)
+			t:ClearAllPoints()
+			t:SetSize(tw, TH)
+			t:SetPoint("TOPLEFT", 8 + c * (tw + GAP), -8 - r * (TH + GAP))
+			if i > rowsShown then t:Hide() end
+		end
+	end
+	ui.headSep = sep
+
+	-- list or gallery
+	ui.viewList = FlatButton(ui, 60, 22)
+	ui.viewList:SetText(L["List"])
+	ui.viewGallery = FlatButton(ui, 70, 22)
+	ui.viewGallery:SetText(L["Gallery"])
+	ui.viewGallery:SetPoint("RIGHT", ui.buy, "LEFT", -12, 0)
+	ui.viewList:SetPoint("RIGHT", ui.viewGallery, "LEFT", -2, 0)
+	ui.info:SetPoint("RIGHT", ui.viewList, "LEFT", -12, 0)
+	ui.status:SetPoint("RIGHT", ui.viewList, "LEFT", -12, 0)
+	local function ShowView()
+		ui.viewList:SetOn(not db.gallery)
+		ui.viewGallery:SetOn(db.gallery and true or false)
+	end
+	ui.viewList:SetScript("OnClick", function() db.gallery = false offset = 0 ShowView() Layout() Redraw() end)
+	ui.viewGallery:SetScript("OnClick", function() db.gallery = true offset = 0 ShowView() Layout() Redraw() end)
+	ShowView()
+
 	ApplyColumns()
 	ui:SetScript("OnShow", function()
 		Layout()
@@ -2763,6 +2950,7 @@ local function BuildUI()
 		Layout()
 		Redraw()
 	end)
+	if db.style ~= "blizzard" then ns.ModernLook() end
 end
 
 local function CreateTab()

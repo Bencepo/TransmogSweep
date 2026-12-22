@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The tab in the menu look: it covers the auction house's frame with a header of its own (logo, name, Appearances / Recipes / Collectibles as a segmented control, settings and close as round buttons), search and filters in two rows under it.
+- New: Gallery view, large icons with name and price; List and Gallery switch at the bottom. Gallery is the default. Same clicks and tooltips as the rows.
 - Section titles are centred; dropdowns stay inside the window (a long choice uses a smaller font) and show a chevron.
 - The auction house tab in the menu's look: flat panels with a thin line, the input fields as dark wells, the gear as an icon. Appearance > Style "Blizzard (game look)" keeps the violet look of before.
 - No text in the windows is cut off any more: buttons, tiles and dropdowns grow or wrap to fit their text.
