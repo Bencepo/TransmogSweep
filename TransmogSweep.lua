@@ -1728,7 +1728,9 @@ local function Flat(f, bg, border)
 		f:SetBackdrop(db and db.style == "blizzard" and FLAT.blizz or FLAT)
 		f.tsFlat = true
 	end
-	f:SetBackdropColor(unpack(bg or C.panel))
+	-- painted through BencepoUI, so the window look (opacity, background colour) follows live
+	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	if UI and UI.Paint then UI:Paint(f, bg or C.panel) else f:SetBackdropColor(unpack(bg or C.panel)) end
 	f:SetBackdropBorderColor(unpack(border or C.line))
 end
 
@@ -3192,6 +3194,7 @@ do
 			UI:AskReload()
 		end, L["Colours of TransmogSweep's tab and windows. Applies after reloading the interface."])
 		sec:Text(R, -10, L["A new style applies after reloading the interface (/reload)."], 200)
+		sec:WindowLook(UI:Look(db))
 	end
 
 	local function EnsureSettings()
@@ -3343,7 +3346,7 @@ function handlers.ADDON_LOADED(name)
 	db.bought = db.bought or {}
 	db.minimap = db.minimap or {}
 	-- the player's style (Settings > Appearance) recolours C before any frame is built
-	pcall(function() _G.LibStub("BencepoUI-1.0"):ApplyStyle(C, db.style) end)
+	pcall(function() local UI = _G.LibStub("BencepoUI-1.0") UI:ApplyStyle(C, db.style, UI:Look(db)) end)
 	-- itemID -> "known": settled tooltip verdicts. Version 2: random suffix items were cached
 	-- as known from a tooltip without collection line, so the old cache is dropped once.
 	if db.tipCacheV ~= 2 then

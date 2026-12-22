@@ -12,6 +12,7 @@ globals = {
 	"TransmogSweep_OnCompartmentClick",
 	"SLASH_TRANSMOGSWEEP1",
 	"SLASH_TRANSMOGSWEEP2",
+	"SLASH_TRANSMOGSWEEP3",
 	"SlashCmdList",
 }
 
