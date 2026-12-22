@@ -2769,7 +2769,7 @@ do
 	local function BuildSettings()
 		local UI = _G.LibStub("BencepoUI-1.0")
 		settingsWin = UI:CreateWindow({
-			name = "TransmogSweepSettingsFrame", title = L["TransmogSweep Settings"],
+			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
 			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint", hint = L["drag to move, changes apply live"],
 			bugUrl = BUG_URL,
@@ -2778,24 +2778,24 @@ do
 		local X, R = 16, 250
 
 		-- always visible: the two list actions and how it counts
-		local top = w:Banner(84)
-		local unhide = top:Button(L["Show hidden appearances"], 200, function()
-			wipe(db.hidden)
-			Changed()
-		end, L["Brings back every appearance you hid with a right-click."])
-		unhide:SetPoint("TOPLEFT", 10, -8)
-		local forget = top:Button(L["Forget purchases"], 200, function()
-			wipe(db.bought)
-			Changed()
-		end, L["Lists bought appearances again, e.g. if you sold an item before learning it."])
-		forget:SetPoint("LEFT", unhide, "RIGHT", 8, 0)
+		local top = w:Banner(104)
+		local _, tiles = top:Tiles(0, 0, 446, 2, {
+			{ "eye", L["Show hidden appearances"], function()
+				wipe(db.hidden)
+				Changed()
+			end, L["Brings back every appearance you hid with a right-click."] },
+			{ "bag", L["Forget purchases"], function()
+				wipe(db.bought)
+				Changed()
+			end, L["Lists bought appearances again, e.g. if you sold an item before learning it."] },
+		}, 50)
 		w:OnRefresh(function()
-			unhide:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
+			tiles[1]:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
 		end)
-		top:Text(10, -40, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
+		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
 
 		-- collapsible sections, all closed at first
-		local sec = w:Section("list", L["List"], 104)
+		local sec = w:Section("list", L["List"], 104, "shirt")
 		sec:Check(X, -8, L["Unique appearances"], L["One row per look, the cheapest item that has it. Looks you know through another item are hidden."],
 			function() return db.unique end, function(v) db.unique = v and true or false Changed() end)
 		sec:Check(X, -32, L["Usable by my class"], L["Only armor types and weapons your class can wear."],
@@ -2805,7 +2805,7 @@ do
 		sec:Check(X, -80, L["Hide what I bought"], L["Bought appearances stay hidden until you learn them (wear the item or sell it to a vendor), at most two weeks."],
 			function() return db.hideBought end, function(v) db.hideBought = v and true or false Changed() end)
 
-		sec = w:Section("ah", L["Auction house"], 104)
+		sec = w:Section("ah", L["Auction house"], 104, "gavel")
 		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
 			function() return SmallTab() end, function(v)
 				db.smallTab = v and true or false
@@ -2907,15 +2907,15 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
-		sec = w:Section("recipes", L["Recipes"], 32)
+		sec = w:Section("recipes", L["Recipes"], 32, "book")
 		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
-		sec = w:Section("general", L["General"], 32)
+		sec = w:Section("general", L["General"], 32, "gear")
 		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
-		sec = w:Section("style", L["Appearance"], 56)
+		sec = w:Section("style", L["Appearance"], 56, "palette")
 		local function CurrentStyle() return db.style or "logo" end
 		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(), CurrentStyle, function(v)
 			if v == CurrentStyle() then return end
