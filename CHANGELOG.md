@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The auction house tab in the menu's look: flat panels with a thin line, the input fields as dark wells, the gear as an icon. Appearance > Style "Blizzard (game look)" keeps the violet look of before.
+- No text in the windows is cut off any more: buttons, tiles and dropdowns grow or wrap to fit their text.
 - New look of the settings window: the logo large at the top with the name in Cinzel, Report a bug, Ko-fi and the website as round buttons, the main actions as tiles with icons, sections with icons and switches instead of tick boxes.
 - The settings window keeps Show hidden appearances and Forget purchases on top; the settings below are in sections that open and close with a click on their heading (List, Auction house, Recipes, General, Appearance), all closed at first. The window is only as tall as the open sections.
 - Colours of the logo: warm black with the epic purple. Settings > Appearance > Style: Logo, Slate or Graphite; applies after a reload.

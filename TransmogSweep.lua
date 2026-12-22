@@ -1715,13 +1715,16 @@ local C = {
 	gold = { 1, 0.820, 0, 1 },             -- Blizzard's header yellow
 	dark = { 1, 1, 1, 1 },
 }
-local FLAT = { bgFile = WHITE, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+-- Since 1.x the menus' look: flat with a 1 px line. Appearance "Blizzard (game look)" keeps the
+-- tinted tooltip borders of before.
+local FLAT = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 }
+FLAT.blizz = { bgFile = WHITE, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
 	insets = { left = 3, right = 3, top = 3, bottom = 3 } }
 
 local function Flat(f, bg, border)
 	if not f.SetBackdrop then Mixin(f, BackdropTemplateMixin) end
 	if not f.tsFlat then
-		f:SetBackdrop(FLAT)
+		f:SetBackdrop(db and db.style == "blizzard" and FLAT.blizz or FLAT)
 		f.tsFlat = true
 	end
 	f:SetBackdropColor(unpack(bg or C.panel))
@@ -2405,9 +2408,17 @@ local function BuildUI()
 	local bg = ui:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
 	bg:SetColorTexture(1, 1, 1, 1)
-	-- void: violet at the top, fading to black
-	if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.02, 0.01, 0.03, 0.96), CreateColor(0.13, 0.05, 0.20, 0.96))) then
-		bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.95)
+	if db.style == "blizzard" then
+		-- void: violet at the top, fading to black
+		if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.02, 0.01, 0.03, 0.96), CreateColor(0.13, 0.05, 0.20, 0.96))) then
+			bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.95)
+		end
+	else
+		-- the menus' warm black, a breath of the purple at the top
+		local top = { C.bg[1] * 0.7 + C.accent[1] * 0.12, C.bg[2] * 0.7 + C.accent[2] * 0.12, C.bg[3] * 0.7 + C.accent[3] * 0.12 }
+		if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(C.bg[1], C.bg[2], C.bg[3], 0.97), CreateColor(top[1], top[2], top[3], 0.97))) then
+			bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.97)
+		end
 	end
 
 	-- top row: scan, search, slot, price limit, settings
@@ -2479,6 +2490,19 @@ local function BuildUI()
 		end
 	end)
 	ui.maxBox = maxBox
+	if db.style ~= "blizzard" then
+		-- the two input fields as the menus' dark wells
+		for _, box in ipairs({ search, maxBox }) do
+			for _, k in ipairs({ "Left", "Middle", "Right", "Mid" }) do
+				if box[k] and box[k].SetAlpha then box[k]:SetAlpha(0) end
+			end
+			local well = CreateFrame("Frame", nil, box, "BackdropTemplate")
+			well:SetPoint("TOPLEFT", box == search and -2 or -6, 0)
+			well:SetPoint("BOTTOMRIGHT", 0, 0)
+			well:SetFrameLevel(math.max(box:GetFrameLevel() - 1, 0))
+			Flat(well, C.well, C.line)
+		end
+	end
 	Tip(maxBox, L["Max gold"], L["Hides items that cost more. Empty: no limit."])
 
 	local gear = FlatButton(ui, 24, 24)
@@ -2486,7 +2510,14 @@ local function BuildUI()
 	local gi = gear:CreateTexture(nil, "ARTWORK")
 	gi:SetSize(14, 14)
 	gi:SetPoint("CENTER")
-	gi:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+	if db.style == "blizzard" then
+		gi:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+	else
+		gi:SetTexture("Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\gear")
+		gi:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
+		gear:HookScript("OnEnter", function() gi:SetVertexColor(C.accent[1], C.accent[2], C.accent[3]) end)
+		gear:HookScript("OnLeave", function() gi:SetVertexColor(C.muted[1], C.muted[2], C.muted[3]) end)
+	end
 	gear:SetScript("OnClick", function() ns.ToggleSettings() end)
 	Tip(gear, L["Settings"], nil)
 
@@ -2917,7 +2948,7 @@ do
 
 		sec = w:Section("style", L["Appearance"], 56, "palette")
 		local function CurrentStyle() return db.style or "logo" end
-		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(), CurrentStyle, function(v)
+		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(true), CurrentStyle, function(v)
 			if v == CurrentStyle() then return end
 			db.style = v
 			UI:AskReload()
