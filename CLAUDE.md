@@ -5,7 +5,7 @@ TransmogSweep: auction house tab for WoW Forever (modern C_AuctionHouse and C_Tr
 ## Layout
 
 - `TransmogSweep.lua`: everything (scan, collected checks, list, buying, window, settings, events).
-- `Libs/BencepoUI`: shared settings-window toolkit of all Bencepo addons; `opts.bugUrl` gives the "Report a bug" button. It must be the same file in each addon (canonical: minor 13, Dec 2026: sections (centred titles), banner, styles, sound picks, crest header, tiles, switches, compact header, texts never cut, dropdowns kept inside the window, skin helpers for own frames, UI:RoundButton, UI:ArtTex, UI:Coins, buttons with icons, centred compact header, UI:SkinAHTabs; art in Libs/BencepoUI/art: icons, shapes, Cinzel font under OFL). Change it in one repo, bump the LibStub minor, copy it to the others: two different copies with the same minor make the result depend on load order.
+- `Libs/BencepoUI`: shared settings-window toolkit of all Bencepo addons; `opts.bugUrl` gives the "Report a bug" button. It must be the same file in each addon (canonical: minor 14, Dec 2026: sections (centred titles), banner, styles, sound picks, crest header, tiles, switches, compact header, texts never cut, dropdowns kept inside the window, skin helpers for own frames, UI:RoundButton, UI:ArtTex, UI:Coins, buttons with icons, centred compact header, UI:SkinAHTabs, UI:SkinCloseButton; art in Libs/BencepoUI/art: icons, shapes, Cinzel font under OFL). Change it in one repo, bump the LibStub minor, copy it to the others: two different copies with the same minor make the result depend on load order.
 - `Libs/LibAHTab`: the auction house tab (same library as Auctionator and VendorFloor).
 - `media/logo.png`: project logo for CurseForge, Wago and the website (not packaged).
 

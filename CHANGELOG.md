@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The auction house's own close button stays, drawn in the tab's round look (closing it from addon code taints the game's panels).
 - Tab: logo and name centred in the header; Appearances / Recipes / Collectibles in their own row in the look of the buttons, all rows centred. The auction house's close button is hidden while the tab shows, and the auction house tabs at the bottom take the tab's look.
 - List and Gallery as symbols, Appearances / Recipes / Collectibles and Scan with symbols.
 - The tab in the menu look: it covers the auction house's frame with a header of its own (logo, name, Appearances / Recipes / Collectibles as a segmented control, settings and close as round buttons), search and filters in two rows under it.

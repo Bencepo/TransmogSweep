@@ -2446,12 +2446,10 @@ function ns.ModernLook()
 	logo:SetPoint("RIGHT", name, "LEFT", -10, -1)
 	local glow = UI:ArtTex(head, ui.art, "glow", "BACKGROUND", 90, { C.accent[1], C.accent[2], C.accent[3], 0.3 })
 	glow:SetPoint("CENTER", logo, "CENTER")
-	local close = UI:RoundButton(ui, "close", 28, CLOSE or "Close", nil, function()
-		if C_AuctionHouse and C_AuctionHouse.CloseAuctionHouse then C_AuctionHouse.CloseAuctionHouse() else HideUIPanel(AuctionHouseFrame) end
-	end)
-	close:SetPoint("RIGHT", head, "RIGHT", -12, 0)
+	-- the auction house's own close button stays (in our look, UI:SkinCloseButton): closing the
+	-- auction house from addon code taints the game's panels
 	local gear = UI:RoundButton(ui, "gear", 28, L["Settings"], nil, function() ns.ToggleSettings() end)
-	gear:SetPoint("RIGHT", close, "LEFT", -8, 0)
+	gear:SetPoint("RIGHT", head, "RIGHT", -48, 0)
 	ui.gear:Hide()
 	-- a row of controls centred in the window
 	local function row(y)
@@ -2521,22 +2519,21 @@ function ns.ModernLook()
 	-- its tabs at the bottom in our look
 	local function blizzParts()
 		local a = AuctionHouseFrame
-		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer, a.CloseButton,
-			_G.AuctionHouseFrameCloseButton } or {}
+		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer } or {}
 	end
 	ui:HookScript("OnShow", function()
 		for _, p in pairs(blizzParts()) do
 			if p.SetAlpha then p:SetAlpha(0) end
-			if p.EnableMouse and p.IsObjectType and p:IsObjectType("Button") then p:EnableMouse(false) end
 		end
 		UI:SkinAHTabs(ui.T, tabButton)
+		UI:SkinCloseButton(AuctionHouseFrame.CloseButton or _G.AuctionHouseFrameCloseButton, ui.T, ui.art)
 	end)
 	ui:HookScript("OnHide", function()
 		for _, p in pairs(blizzParts()) do
 			if p.SetAlpha then p:SetAlpha(1) end
-			if p.EnableMouse and p.IsObjectType and p:IsObjectType("Button") then p:EnableMouse(true) end
 		end
 		UI:UnskinAHTabs(tabButton)
+		UI:UnskinCloseButton(AuctionHouseFrame and (AuctionHouseFrame.CloseButton or _G.AuctionHouseFrameCloseButton))
 	end)
 end
 
