@@ -1730,8 +1730,12 @@ local function Flat(f, bg, border)
 	end
 	-- painted through BencepoUI, so the window look (opacity, background colour) follows live
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
-	if UI and UI.Paint then UI:Paint(f, bg or C.panel) else f:SetBackdropColor(unpack(bg or C.panel)) end
-	f:SetBackdropBorderColor(unpack(border or C.line))
+	if UI and UI.Paint then
+		UI:Paint(f, bg or C.panel, nil, border or C.line)
+	else
+		f:SetBackdropColor(unpack(bg or C.panel))
+		f:SetBackdropBorderColor(unpack(border or C.line))
+	end
 end
 
 local function Tip(frame, title, text)
