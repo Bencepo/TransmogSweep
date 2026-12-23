@@ -1005,21 +1005,19 @@ local function BuildView()
 				if wantTip and e.tip == nil and (failed[e.id] or 0) < 3 then
 					queue[#queue + 1] = e
 				end
-				if db.unique then
-					if LookMissing(e)
-						and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
-							or (searchDeep and LookText(e):find(search, 1, true)))
-						and ColorFits(e) then
-						sameLook[hk] = (sameLook[hk] or 0) + 1
-						-- with a net cost limit the item that costs least after vending it, else the cheapest
-						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
-					end
-				elseif SourceMissing(e)
+				-- unique: the look is missing; completionist: this item's own source
+				if (db.unique and LookMissing(e) or not db.unique and SourceMissing(e))
 					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
 						or (searchDeep and LookText(e):find(search, 1, true)))
 					and ColorFits(e) then
-					e.alts = nil
-					view[#view + 1] = e
+					if db.unique then
+						sameLook[hk] = (sameLook[hk] or 0) + 1
+						-- with a net cost limit the item that costs least after vending it, else the cheapest
+						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
+					else
+						e.alts = nil
+						view[#view + 1] = e
+					end
 				end
 			end
 		end
@@ -2134,6 +2132,18 @@ local HEADS = {
 	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
 }
 
+-- The item's name in its quality colour, for a row or a tile.
+function ns.SetName(fs, e)
+	local q = e.quality
+	if not q then
+		q = select(3, GetItemInfo(e.id))
+		e.quality = q
+	end
+	local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+	fs:SetText(e.name or e.link or "?")
+	if qc then fs:SetTextColor(qc.r, qc.g, qc.b) else fs:SetTextColor(1, 1, 1) end
+end
+
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
@@ -2149,16 +2159,7 @@ local function RedrawRows()
 		row.e = e or nil
 		if e then
 			row.icon:SetTexture(e.icon)
-			local r, g, b = 1, 1, 1
-			local q = e.quality
-			if not q then
-				q = select(3, GetItemInfo(e.id))
-				e.quality = q
-			end
-			local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-			if qc then r, g, b = qc.r, qc.g, qc.b end
-			row.name:SetText(e.name or e.link or "?")
-			row.name:SetTextColor(r or 1, g or 1, b or 1)
+			ns.SetName(row.name, e)
 			if e.kind == "pet" then
 				row.slot:SetText(Pet.KIND_NAMES[e.petKind] or "")
 				row.type:SetText(e.subName or "")
@@ -2879,14 +2880,7 @@ local function BuildUI()
 		t.e = e
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
-		local q = e.quality
-		if not q then
-			q = select(3, GetItemInfo(e.id))
-			e.quality = q
-		end
-		local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-		t.name:SetText(e.name or e.link or "?")
-		if qc then t.name:SetTextColor(qc.r, qc.g, qc.b) else t.name:SetTextColor(1, 1, 1) end
+		ns.SetName(t.name, e)
 		t.price:SetText(Money(e.price))
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
