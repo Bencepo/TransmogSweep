@@ -6,6 +6,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 
 ### New
 
+- New: Sets, a fourth list next to Appearances, Recipes and Collectibles. Per transmog set: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Near complete first (or cheapest to complete), sets of your class by default, with All classes and Also with nothing on sale as switches. Click a set to show its pieces, click a piece to check its price and buy it, one click per purchase as always. Pieces you bought but have not learned yet are shown as bought and left out of the cost. Uses the Appearances scan.
 - New command /tsw (or /transmogsweep) opens the settings.
 - Short command /ts opens the addon (next to the long one).
 - New: Gallery view, large icons with name and price; List and Gallery switch at the bottom. Gallery is the default. Same clicks and tooltips as the rows.

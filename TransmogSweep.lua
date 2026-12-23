@@ -56,6 +56,10 @@ local defaults = {
 	showVendor = false,  -- vendor price column (off: of little use for most players)
 	gallery = true,      -- the list as a gallery of large icons (off: rows with columns)
 	maxNet = "off",      -- appearances: most an item may cost after selling it to a vendor (copper), "off": no limit
+	setsView = false,    -- the Sets view instead of the appearances (it uses the appearance scan)
+	setsAllClasses = false, -- Sets: also the sets of other classes
+	setsNoAH = false,    -- Sets: also sets with no missing piece on the auction house
+	setSort = "near",    -- Sets: "near" fewest missing pieces first, "cost" cheapest to complete first
 }
 
 local db
@@ -971,8 +975,237 @@ function viewScratch.Better(e, b, maxNet)
 	return e.source < b.source
 end
 
+---------------------------------------------------------------------------
+-- Sets: transmog sets, how much of each is collected and what completing it costs.
+-- One local for the main chunk. The view (Sets.on) shows sets instead of single appearances; it
+-- uses the appearance scan, so the list underneath stays "mog". Sets come from C_TransmogSets;
+-- a client without them gets item sets from the scanned items' set IDs (Sets.partial: the game
+-- cannot list all pieces of an item set, so the missing count may be incomplete).
+local Sets = { on = false, pieces = {}, offers = {}, summaries = {}, open = {}, shown = {},
+	itemSet = {}, fallback = {}, fbSets = {}, count = 0 }
+
+-- All sets of the game, read once per session. nil: this client has none.
+function Sets.List()
+	if Sets.all ~= nil then return Sets.all or nil end
+	local TS = C_TransmogSets
+	local ok, all = false, nil
+	if TS and TS.GetAllSets then ok, all = pcall(TS.GetAllSets) end
+	Sets.all = (ok and type(all) == "table" and all[1]) and all or false
+	return Sets.all or nil
+end
+
+-- The pieces of a set: { source, visual, itemID } per primary appearance. The game names the
+-- field appearanceID, but it holds a source ID; the look comes from that source.
+function Sets.Pieces(setID)
+	local p = Sets.pieces[setID]
+	if p then return p end
+	local ok, list = pcall(C_TransmogSets.GetSetPrimaryAppearances, setID)
+	if not ok or type(list) ~= "table" then return nil end
+	p = {}
+	for _, a in ipairs(list) do
+		local source = a.appearanceID
+		local okI, info = pcall(TC.GetSourceInfo, source)
+		local ok2 = okI and type(info) == "table"
+		p[#p + 1] = { source = source, visual = ok2 and info.visualID or nil, itemID = ok2 and info.itemID or nil }
+	end
+	Sets.pieces[setID] = p
+	return p
+end
+
+-- Is the set for this character's class? classMask 0: any class. Item sets (fallback): when
+-- one of its items fits the class.
+function Sets.ForMyClass(set)
+	if set.fits ~= nil then return set.fits end
+	local mask = set.classMask or 0
+	if mask == 0 then return true end
+	local classID = select(3, UnitClass("player"))
+	if not classID or not bit then return true end
+	return bit.band(mask, bit.lshift(1, classID - 1)) ~= 0
+end
+
+-- The cheapest item per look in the last appearance scan, hidden looks left out.
+function Sets.Offers()
+	local offers = Sets.offers
+	wipe(offers)
+	local mogItems = mode == "mog" and items or store.mog.items
+	for _, e in pairs(mogItems or {}) do
+		if e.visual and not e.pending and not db.hidden[HideKey(e)] then
+			local o = offers[e.visual]
+			if not o or viewScratch.Better(e, o) then offers[e.visual] = e end
+		end
+	end
+	return offers
+end
+
+-- A piece is collected when its look is known through any item (as the game's set list counts).
+function Sets.PieceKnown(piece)
+	if SourceKnown(piece.source) then return true end
+	if not piece.visual then return false end
+	return VisualKnown({ source = piece.source, visual = piece.visual })
+end
+
+-- Bought and not learned yet (Hide what I bought keeps the same marks).
+function Sets.PieceBought(piece)
+	return (db.bought[piece.source] or (piece.visual and db.bought["v" .. piece.visual])) and true or false
+end
+
+-- The set ID of an item (fallback), cached; nil while its data is still loading.
+function Sets.ItemSet(itemID)
+	local c = Sets.itemSet[itemID]
+	if c ~= nil then return c or nil end
+	local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, setID = GetItemInfo(itemID)
+	if not name then return nil end
+	Sets.itemSet[itemID] = (setID and setID > 0) and setID or false
+	return Sets.itemSet[itemID] or nil
+end
+
+-- Item sets (fallback): the sets of the scanned items, each with the looks seen in the scan.
+function Sets.Fallback()
+	local list = Sets.fallback
+	wipe(list)
+	local seen = {}
+	local mogItems = mode == "mog" and items or store.mog.items
+	for _, e in pairs(mogItems or {}) do
+		local sid = e.visual and Sets.ItemSet(e.id)
+		if sid then
+			local key = "i" .. sid
+			local set = seen[key]
+			if not set then
+				set = Sets.fbSets[key] or { setID = key, classMask = 0 }
+				Sets.fbSets[key] = set
+				local okN, n = pcall(C_Item.GetItemSetInfo, sid)
+				set.name = okN and type(n) == "string" and n ~= "" and n or L["Item set %d"]:format(sid)
+				set.fits = false
+				seen[key] = set
+				Sets.pieces[key] = {}
+				list[#list + 1] = set
+			end
+			local pieces = Sets.pieces[key]
+			local dup = false
+			for _, piece in ipairs(pieces) do
+				if piece.visual == e.visual then dup = true break end
+			end
+			if not dup then pieces[#pieces + 1] = { source = e.source, visual = e.visual, itemID = e.id } end
+			if not set.fits and ClassFits(e) then set.fits = true end
+		end
+	end
+	return list
+end
+
+-- One set: pieces in all, collected, and one row per piece not collected (its offer, or bought).
+-- missing: not collected and not bought; onAH and cost: those of them on the auction house.
+-- Call Sets.Offers() first; the summary table is reused per set ID.
+function Sets.Summary(set)
+	local pieces = Sets.Pieces(set.setID)
+	if not pieces or not pieces[1] then return nil end
+	local s = Sets.summaries[set.setID]
+	if not s then
+		s = { kind = "set", set = set, rows = {} }
+		Sets.summaries[set.setID] = s
+	end
+	for _, m in ipairs(s.rows) do m.offer, m.piece = nil, nil end
+	local n = 0
+	s.total, s.have, s.missing, s.bought, s.onAH, s.cost = #pieces, 0, 0, 0, 0, 0
+	for _, piece in ipairs(pieces) do
+		if Sets.PieceKnown(piece) then
+			s.have = s.have + 1
+		else
+			n = n + 1
+			local m = s.rows[n] or { kind = "piece", s = s }
+			s.rows[n] = m
+			m.piece, m.bought = piece, Sets.PieceBought(piece)
+			local offer = not m.bought and piece.visual and Sets.offers[piece.visual] or nil
+			m.offer = offer
+			if m.bought then
+				s.bought = s.bought + 1
+			else
+				s.missing = s.missing + 1
+				if offer then s.onAH, s.cost = s.onAH + 1, s.cost + offer.price end
+			end
+		end
+	end
+	for i = #s.rows, n + 1, -1 do s.rows[i] = nil end
+	return s
+end
+
+function Sets.Better(a, b)
+	if db.setSort == "cost" and a.cost ~= b.cost then return a.cost < b.cost end
+	if a.missing ~= b.missing then return a.missing < b.missing end
+	if a.cost ~= b.cost then return a.cost < b.cost end
+	local x, y = a.set.name or "", b.set.name or ""
+	if x ~= y then return x < y end
+	return tostring(a.set.setID) < tostring(b.set.setID)
+end
+
+-- The view of the sets: one row per set, its pieces under it when opened.
+function Sets.BuildView()
+	local all = Sets.List()
+	local sets = all or Sets.Fallback()
+	Sets.partial = not all
+	Sets.Offers()
+	local search = (db.search or ""):lower()
+	local maxPrice = (db.maxGold or 0) * 10000
+	local shown = Sets.shown
+	wipe(shown)
+	for _, set in ipairs(sets) do
+		if (db.setsAllClasses or Sets.ForMyClass(set))
+			and (search == "" or ((set.name or "") .. " " .. (set.label or "")):lower():find(search, 1, true)) then
+			local sum = Sets.Summary(set)
+			if sum and sum.missing > 0 and (sum.onAH > 0 or db.setsNoAH)
+				and (maxPrice <= 0 or sum.cost <= maxPrice) then
+				shown[#shown + 1] = sum
+			end
+		end
+	end
+	tsort(shown, Sets.Better)
+	Sets.count = #shown
+	for _, sum in ipairs(shown) do
+		view[#view + 1] = sum
+		if Sets.open[sum.set.setID] then
+			for _, m in ipairs(sum.rows) do view[#view + 1] = m end
+		end
+	end
+end
+
+-- The set an offer belongs to in the view (one look can be in several sets: the set last worked
+-- on first), and the first piece to buy (of that set, else of the first set shown); opens that set.
+function Sets.SetOf(e)
+	local cur = Sets.current
+	if cur then
+		for _, m in ipairs(cur.rows) do
+			if m.offer == e then return cur end
+		end
+	end
+	for _, x in ipairs(view) do
+		if x.kind == "set" then
+			for _, m in ipairs(x.rows) do
+				if m.offer == e then return x end
+			end
+		end
+	end
+end
+
+function Sets.FirstOffer(sum)
+	for _, x in ipairs(sum and { sum } or view) do
+		if x.kind == "set" then
+			for _, m in ipairs(x.rows) do
+				if m.offer then
+					Sets.open[x.set.setID] = true
+					Sets.current = x
+					return m.offer
+				end
+			end
+		end
+	end
+end
+
 local function BuildView()
 	wipe(view)
+	if Sets.on and mode == "mog" then
+		Sets.BuildView()
+		dirty = false
+		return
+	end
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
 	if queue then wipe(queue) end
 	local build = mode == "pet" and Pet.BuildView or mode == "recipe" and BuildRecipeView or nil
@@ -1225,7 +1458,11 @@ local function FinishScan(failed)
 		Redraw()
 	else
 		Changed()
-		SetStatus(store[mode].done:format(#view, listed))
+		if Sets.on then
+			SetStatus(L["Scan done: %d sets with missing pieces."]:format(Sets.count))
+		else
+			SetStatus(store[mode].done:format(#view, listed))
+		end
 	end
 end
 
@@ -1434,6 +1671,14 @@ end
 -- Removes an item from the list and returns the row that moves up into its place
 -- (the one shown right below it), or the last row if it was the last.
 local function RemoveAndNext(e)
+	if Sets.on then
+		-- the next piece of the same set; the next set is the player's choice
+		local sum = Sets.SetOf(e)
+		items[e.source] = nil
+		if selected == e then selected = nil end
+		BuildView()
+		return sum and Sets.FirstOffer(sum)
+	end
 	local pos
 	for i, x in ipairs(view) do
 		if x == e then
@@ -1570,6 +1815,10 @@ local function Action()
 		-- nothing picked: start at the top of the list
 		if dirty then BuildView() end
 		local e = selected or view[1]
+		if Sets.on then
+			e = selected or Sets.FirstOffer()
+			if e then BuildView() end
+		end
 		if e then
 			scrollTo = true
 			Check(e)
@@ -2078,11 +2327,14 @@ local function RowMenu(_, e)
 	rowMenu:Show()
 end
 
+-- The gallery's tiles: the Sets view always shows rows.
+function ns.Tiles() return db.gallery and not Sets.on end
+
 -- The first entry shown, kept inside the list. In the gallery it is always the first tile of a
 -- row, so the tiles keep their columns while scrolling. how: "up" rounds up (to keep an entry in
 -- sight), "near" to the nearest row (scroll bar), else down. Returns the offset and its maximum.
 function ns.ClampOffset(o, how)
-	local step = db.gallery and ui and ui.galleryCols or 1
+	local step = ns.Tiles() and ui and ui.galleryCols or 1
 	local maxOffset = max(#view - rowsShown, 0)
 	if step > 1 then maxOffset = math.ceil(maxOffset / step) * step end
 	if how == "up" then
@@ -2098,7 +2350,7 @@ local function UpdateScroll()
 	local maxOffset
 	offset, maxOffset = ns.ClampOffset(offset)
 	sb.updating = true
-	sb:SetValueStep(db.gallery and ui.galleryCols or 1)
+	sb:SetValueStep(ns.Tiles() and ui.galleryCols or 1)
 	sb:SetMinMaxValues(0, maxOffset)
 	sb:SetValue(offset)
 	sb.updating = false
@@ -2137,7 +2389,48 @@ local HEADS = {
 	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
 	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
 	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
+	set = { name = L["Set"], price = L["To complete"], vendor = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
 }
+
+-- One row of the Sets view: a set (chevron, name, collected, missing, cost) or one of its pieces.
+function Sets.DrawRow(row, x)
+	local art = "Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\"
+	row.vendor:SetText("")
+	row.level:SetText("")
+	if x.kind == "set" then
+		local first = x.rows[1] and x.rows[1].piece
+		row.icon:SetTexture(first and first.itemID and select(5, GetItemInfoInstant(first.itemID)) or 134400)
+		local chevron = "|T" .. art .. (Sets.open[x.set.setID] and "chevron_down" or "chevron_right") .. ":12:12|t "
+		local label = x.set.label and x.set.label ~= "" and (" |cffa38fb8" .. x.set.label .. "|r") or ""
+		row.name:SetText(chevron .. (x.set.name or "?") .. label)
+		row.name:SetTextColor(unpack(C.text))
+		row.slot:SetText(("%d/%d"):format(x.have, x.total))
+		row.type:SetText(x.onAH > 0 and L["%d on sale"]:format(x.onAH) or L["none on sale"])
+		row.count:SetText(x.bought > 0 and (x.missing .. " |cffa38fb8+" .. x.bought .. " " .. L["bought"] .. "|r") or tostring(x.missing))
+		row.price:SetText(x.cost > 0 and Money(x.cost) or "")
+		row.sel:SetShown(false)
+	else
+		local piece, offer = x.piece, x.offer
+		local itemID = offer and offer.id or piece.itemID
+		local _, _, _, inv, icon = GetItemInfoInstant(itemID or 0)
+		row.icon:SetTexture(offer and offer.icon or icon or 134400)
+		if offer then
+			ns.SetName(row.name, offer)
+			row.name:SetText("      " .. row.name:GetText())
+		else
+			local name = itemID and GetItemInfo(itemID)
+			if not name and itemID and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+			row.name:SetText("      " .. (name or "?"))
+			row.name:SetTextColor(unpack(C.muted))
+		end
+		row.slot:SetText(inv and _G[inv] or "")
+		row.type:SetText(x.bought and L["Bought"] or offer and L["On sale"] or L["Not on sale"])
+		row.count:SetText(offer and tostring(offer.n or 1) or "")
+		row.price:SetText(offer and Money(offer.price) or "")
+		row.sel:SetShown(offer ~= nil and offer == selected)
+	end
+	row:Show()
+end
 
 -- The item's name in its quality colour, for a row or a tile.
 function ns.SetName(fs, e)
@@ -2154,7 +2447,7 @@ end
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
-	if ui.tiles and db.gallery then
+	if ui.tiles and ns.Tiles() then
 		for _, row in ipairs(ui.rows) do row:Hide() end
 		for i, t in ipairs(ui.tiles) do ns.DrawTile(t, i <= rowsShown and view[offset + i] or nil) end
 		return
@@ -2164,7 +2457,9 @@ local function RedrawRows()
 	for i, row in ipairs(ui.rows) do
 		local e = i <= rowsShown and view[offset + i]
 		row.e = e or nil
-		if e then
+		if e and Sets.on then
+			Sets.DrawRow(row, e)
+		elseif e then
 			row.icon:SetTexture(e.icon)
 			ns.SetName(row.name, e)
 			if e.kind == "pet" then
@@ -2202,7 +2497,8 @@ local function RedrawChrome()
 	local s = db.sort
 	local sKey = s and s.key or (not s and "price")
 	local sDesc = s and s.desc
-	local heads = HEADS[mode]
+	if Sets.on then sKey, sDesc = db.setSort == "cost" and "price" or "count", false end
+	local heads = HEADS[Sets.on and "set" or mode]
 	for key, h in pairs(ui.headers) do
 		h.text = heads[key] or h.text
 		h.label:SetTextColor(unpack(key == sKey and C.accent or C.gold))
@@ -2217,12 +2513,16 @@ local function RedrawChrome()
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
 		ui.info:SetText(store[mode].noScan)
+	elseif dataAt and Sets.on then
+		ui.info:SetText(L["%d sets listed · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
+			.. (Sets.partial and ("  |cffff8040" .. L["Item sets from the scan only: the missing count may be incomplete."] .. "|r") or ""))
 	elseif dataAt then
 		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
-	ui.empty:SetText(recipes and L["No recipe left to learn with these filters."] or L["Nothing left to collect with these filters."])
+	ui.empty:SetText(Sets.on and L["No set with missing pieces on sale with these filters."]
+		or recipes and L["No recipe left to learn with these filters."] or L["Nothing left to collect with these filters."])
 	ui.empty:SetShown(dataAt ~= nil and #view == 0 and not scan.active)
 	local slotText
 	if recipes then
@@ -2237,23 +2537,34 @@ local function RedrawChrome()
 	ui.unique:Sync()
 	ui.class:Sync()
 	ui.learnable:Sync()
-	local mog = mode == "mog"
+	local sets = Sets.on
+	local mog = mode == "mog" and not sets
 	ui.unique:SetShown(mog)
 	ui.class:SetShown(mog)
 	ui.color:SetShown(mog)
+	ui.slot:SetShown(not sets)
 	ui.learnable:SetShown(recipes)
+	ui.setAll:Sync()
+	ui.setNoAH:Sync()
+	ui.setAll:SetShown(sets)
+	ui.setNoAH:SetShown(sets)
+	ui.viewList:SetShown(not sets)
+	ui.viewGallery:SetShown(not sets)
 	-- the chosen list: tick and accent colour, like the switches
 	local tick = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t "
 	ui.modeMog:SetText((mog and tick or "") .. L["Appearances"])
 	ui.modeRecipe:SetText((recipes and tick or "") .. L["Recipes"])
 	ui.modePet:SetText((pets and tick or "") .. L["Collectibles"])
+	ui.modeSet:SetText((sets and tick or "") .. L["Sets"])
 	ui.modeMog:SetOn(mog)
 	ui.modeRecipe:SetOn(recipes)
 	ui.modePet:SetOn(pets)
+	ui.modeSet:SetOn(sets)
 	local locked = scan.active or buy.state == "buying"
 	ui.modeMog:SetEnabled(not locked or mog)
 	ui.modeRecipe:SetEnabled(not locked or recipes)
 	ui.modePet:SetEnabled(not locked or pets)
+	ui.modeSet:SetEnabled(not locked or sets)
 	UpdateScanButton()
 	UpdateBuyButton()
 end
@@ -2265,7 +2576,7 @@ Redraw = function()
 		-- keep the item being bought in sight
 		scrollTo = false
 		for i, e in ipairs(view) do
-			if e == selected then
+			if e == selected or (e.kind == "piece" and e.offer == selected) then
 				if i <= offset then
 					offset = ns.ClampOffset(i - 1)
 				elseif i > offset + rowsShown then
@@ -2283,6 +2594,83 @@ local function Layout()
 	local h = ui.list:GetHeight()
 	rowsShown = max(3, min(MAX_ROWS, floor((h - 30) / ROW_HEIGHT)))
 	if ui.tiles then ns.LayoutGallery() end
+end
+
+-- The four list buttons: "mog", "recipe", "pet" or "set" (the Sets view on the appearance scan).
+function Sets.Pick(m)
+	if scan.active or buy.state == "buying" then return end
+	local want = m == "set"
+	if want == Sets.on and mode == (want and "mog" or m) then return end
+	SetMode(want and "mog" or m)
+	if mode ~= (want and "mog" or m) then return end
+	Sets.on, db.setsView = want, want
+	wipe(buy)
+	SyncTicker()
+	selected = nil
+	SetStatus("")
+	Layout()
+	Changed()
+end
+
+-- A click in the Sets view: a set opens or closes, a piece on sale is checked for buying.
+function Sets.Click(row, x, button)
+	if x.kind == "set" then
+		if button == "RightButton" then return end
+		local id = x.set.setID
+		Sets.open[id] = not Sets.open[id] or nil
+		BuildView()
+		offset = ns.ClampOffset(offset)
+		RedrawRows()
+		return
+	end
+	local e = x.offer
+	Sets.current = x.s
+	if not e then
+		if IsModifiedClick("DRESSUP") and x.piece.itemID then DressUpItemLink("item:" .. x.piece.itemID) end
+		return
+	end
+	if button == "RightButton" then
+		RowMenu(row, e)
+	elseif IsAltKeyDown() then
+		Diagnose(e)
+	elseif IsModifiedClick("DRESSUP") then
+		if e.link then DressUpItemLink(e.link) end
+	elseif IsModifiedClick("CHATLINK") then
+		if e.link then ChatEdit_InsertLink(e.link) end
+	else
+		Check(e)
+	end
+end
+
+-- The tooltip of a Sets row: a set's progress, or the piece's item.
+function Sets.Tip(row, x)
+	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+	if x.kind == "set" then
+		GameTooltip:AddLine((x.set.name or "?") .. (x.set.label and x.set.label ~= "" and (" (" .. x.set.label .. ")") or ""), 1, 1, 1)
+		GameTooltip:AddLine(L["Collected: %d of %d"]:format(x.have, x.total), 0.8, 0.8, 0.8)
+		GameTooltip:AddLine(L["Missing: %d, on sale: %d"]:format(x.missing, x.onAH), 0.8, 0.8, 0.8)
+		if x.bought > 0 then GameTooltip:AddLine(L["Bought, not learned yet: %d"]:format(x.bought), 0.64, 0.56, 0.72) end
+		if x.cost > 0 then GameTooltip:AddLine(L["To complete what is on sale: %s"]:format(Money(x.cost)), 1, 1, 1) end
+		if Sets.partial then GameTooltip:AddLine(L["Item set from the scan: the missing count may be incomplete."], 1, 0.5, 0.25, true) end
+		GameTooltip:AddLine(L["Click: show or hide the pieces"], 0.55, 0.59, 0.65)
+	else
+		local e = x.offer
+		if e then
+			GameTooltip:SetHyperlink(e.suffixLink or e.link)
+		elseif x.piece.itemID then
+			GameTooltip:SetItemByID(x.piece.itemID)
+		end
+		GameTooltip:AddLine(" ")
+		if x.bought then
+			GameTooltip:AddLine(L["Bought, not learned yet"], 0.64, 0.56, 0.72)
+		elseif e then
+			if e.id ~= x.piece.itemID then GameTooltip:AddLine(L["Another item with the same look"], 0.8, 0.8, 0.8) end
+			GameTooltip:AddLine(L["Click: check price  ·  Ctrl+click: preview  ·  Alt+click: diagnosis  ·  Right-click: more"], 0.55, 0.59, 0.65)
+		else
+			GameTooltip:AddLine(L["Not on sale in the last scan"], 0.8, 0.8, 0.8)
+		end
+	end
+	GameTooltip:Show()
 end
 
 local COLUMNS = {
@@ -2459,10 +2847,10 @@ function ns.ModernLook()
 		end
 		b:Restyle()
 	end
-	-- row 1: the three lists, in the look of the buttons under them
+	-- row 1: the four lists, in the look of the buttons under them
 	local modes = row(10)
 	local x = 0
-	for _, m in ipairs({ { ui.modeMog, "shirt" }, { ui.modeRecipe, "book" }, { ui.modePet, "sparkle" } }) do
+	for _, m in ipairs({ { ui.modeMog, "shirt" }, { ui.modeRecipe, "book" }, { ui.modePet, "sparkle" }, { ui.modeSet, "layers" } }) do
 		local b = m[1]
 		b:ClearAllPoints()
 		b:SetHeight(26)
@@ -2597,6 +2985,7 @@ local function BuildUI()
 		debounce.max.Typed(text, (tonumber(text) or 0) == db.maxGold)
 	end)
 	ui.maxBox = maxBox
+	ui.modeSet:SetPoint("LEFT", maxBox, "RIGHT", 14, 0)
 	if db.style ~= "blizzard" then
 		-- the two input fields as the menus' dark wells
 		for _, box in ipairs({ search, maxBox }) do
@@ -2634,18 +3023,24 @@ local function BuildUI()
 	ui.modeMog = FlatButton(ui, 100, 22)
 	ui.modeMog:SetPoint("TOPLEFT", 64, -40)
 	ui.modeMog:SetText(L["Appearances"])
-	ui.modeMog:SetScript("OnClick", function() SetMode("mog") end)
+	ui.modeMog:SetScript("OnClick", function() Sets.Pick("mog") end)
 	Tip(ui.modeMog, L["Appearances"], L["Transmog appearances you have not collected yet."])
 	ui.modeRecipe = FlatButton(ui, 84, 22)
 	ui.modeRecipe:SetPoint("LEFT", ui.modeMog, "RIGHT", 2, 0)
 	ui.modeRecipe:SetText(L["Recipes"])
-	ui.modeRecipe:SetScript("OnClick", function() SetMode("recipe") end)
+	ui.modeRecipe:SetScript("OnClick", function() Sets.Pick("recipe") end)
 	Tip(ui.modeRecipe, L["Recipes"], L["Recipes for this character's professions it has not learned yet, cheapest first."])
 	ui.modePet = FlatButton(ui, 112, 22)
 	ui.modePet:SetPoint("LEFT", ui.modeRecipe, "RIGHT", 2, 0)
 	ui.modePet:SetText(L["Collectibles"])
-	ui.modePet:SetScript("OnClick", function() SetMode("pet") end)
+	ui.modePet:SetScript("OnClick", function() Sets.Pick("pet") end)
 	Tip(ui.modePet, L["Collectibles"], L["Pets, mounts and toys your account has not collected yet, cheapest first."])
+	-- Sets: in the Blizzard style the list row has no room left, so it sits at the end of the top
+	-- row (the menu look puts it with the other three)
+	ui.modeSet = FlatButton(ui, 64, 22)
+	ui.modeSet:SetText(L["Sets"])
+	ui.modeSet:SetScript("OnClick", function() Sets.Pick("set") end)
+	Tip(ui.modeSet, L["Sets"], L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."])
 
 	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
 		function(v) db.unique = v end,
@@ -2659,6 +3054,12 @@ local function BuildUI()
 		function(v) db.classOnly = v end,
 		L["Only armor types and weapons your class can wear. Warriors, paladins, hunters and shamans keep both armor types of their level range. Off: everything, e.g. to collect for your alts."])
 	ui.class:SetPoint("LEFT", ui.unique, "RIGHT", 8, 0)
+	ui.setAll = FlatToggle(ui, L["All classes"], 110, function() return db.setsAllClasses end,
+		function(v) db.setsAllClasses = v end, L["Also the sets of other classes. Off: only sets your class can wear."])
+	ui.setAll:SetPoint("LEFT", ui.unique, "LEFT", 0, 0)
+	ui.setNoAH = FlatToggle(ui, L["Also with nothing on sale"], 190, function() return db.setsNoAH end,
+		function(v) db.setsNoAH = v end, L["Also sets none of whose missing pieces is on the auction house in the last scan."])
+	ui.setNoAH:SetPoint("LEFT", ui.setAll, "RIGHT", 8, 0)
 	ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	ui.color = FlatButton(ui, 110, 22)
 	ui.color:SetPoint("LEFT", ui.class, "RIGHT", 8, 0)
@@ -2691,6 +3092,10 @@ local function BuildUI()
 		h.label:SetText(text)
 		h.text = text
 		h:SetScript("OnClick", function()
+			if Sets.on then
+				db.setSort = key == "price" and "cost" or "near"
+				return Changed()
+			end
 			local s = db.sort or {}
 			if s.key == key then
 				s.desc = not s.desc
@@ -2756,6 +3161,7 @@ local function BuildUI()
 			if self.hl then self.hl:Show() end
 			local e = self.e
 			if not e then return end
+			if Sets.on then return Sets.Tip(self, e) end
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			-- random suffix items with their suffix: the plain item can lack the collection line
 			if e.suffixLink or e.link then
@@ -2795,6 +3201,7 @@ local function BuildUI()
 		row:SetScript("OnClick", function(self, button)
 			local e = self.e
 			if not e then return end
+			if Sets.on then return Sets.Click(self, e, button) end
 			if button == "RightButton" then
 				RowMenu(self, e)
 			elseif IsAltKeyDown() then
@@ -2811,7 +3218,7 @@ local function BuildUI()
 	end
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, delta)
-		local step = db.gallery and ui.galleryCols or 3
+		local step = ns.Tiles() and ui.galleryCols or 3
 		local nextOffset = ns.ClampOffset(offset - delta * step)
 		if nextOffset == offset then return end
 		offset = nextOffset
@@ -2897,7 +3304,7 @@ local function BuildUI()
 		t:Show()
 	end
 	function ns.LayoutGallery()
-		local on = db.gallery and true or false
+		local on = ns.Tiles() and true or false
 		for _, h in pairs(ui.headers) do h:SetShown(not on) end
 		if ui.headSep then ui.headSep:SetShown(not on) end
 		if not on then ApplyColumns() return end
@@ -3361,6 +3768,7 @@ function handlers.ADDON_LOADED(name)
 	else
 		db.mode = "mog"
 	end
+	Sets.on = db.setsView and mode == "mog" or false
 	RegisterMinimap()
 	-- the whole auction house moves by its header; one spot shared with other Bencepo addons
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
