@@ -36,6 +36,7 @@ local KEEP_BOUGHT = 14 * 86400  -- bought appearances stay hidden this long (or 
 local ROW_HEIGHT = 22
 local MAX_ROWS = 30
 local BUY_WAIT = 6              -- seconds a price check waits for the auction house
+local SKIP_LIMIT = 3            -- items found gone in a row before the price check stops
 local SORTS = { { sortOrder = Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0, reverseSort = false } }
 
 local defaults = {
@@ -1171,13 +1172,13 @@ local function Record(result)
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon,
 			quality = q or info.quality, inv = inv, class = classID, sub = subID, subName = subName,
-			req = req, price = price, vendor = sell or 0, n = 0, api = can == "api" or nil }
+			req = req, price = price, vendor = sell or 0, n = 0, api = can == "api" or nil, suffixLink = suffixLink }
 		scan.items[source] = e
 	end
-	-- the tooltip of the plain item ID shows no collection line for random suffix items
-	e.suffixLink = e.suffixLink or suffixLink
 	e.n = e.n + n
-	if price < e.price then e.price, e.key, e.req = price, key, req end
+	-- the suffix link (tooltip and diagnosis) follows the key that is bought: several suffixes
+	-- of one item ("of Agility" at different strengths) share the appearance
+	if price < e.price then e.price, e.key, e.req, e.suffixLink = price, key, req, suffixLink or e.suffixLink end
 	return true
 end
 
@@ -1414,12 +1415,13 @@ local function ItemKey(e, plain)
 	return make(e.id)
 end
 
-local function Check(e, pause, tried)
+-- skips: items found gone in a row before this one (ReadOffer stops the chain at SKIP_LIMIT)
+local function Check(e, pause, tried, skips)
 	if not ahOpen or (scan.active and scan.phase ~= "verify") or buy.state == "buying" then return end
 	selected = e
 	local now = GetTime()
 	wipe(buy)
-	buy.e, buy.state, buy.t, buy.tried = e, "send", now, tried or {}
+	buy.e, buy.state, buy.t, buy.tried, buy.skips = e, "send", now, tried or {}, skips or 0
 	buy.notBefore = pause and (now + pause) or nil
 	-- a caged pet never with the plain key: that is the cage of any species
 	buy.plain = not e.species and (keyStyle[e.id] == "plain" or not e.key)
@@ -1457,7 +1459,7 @@ local function ReadOffer()
 	local e, key = buy.e, buy.key
 	local best
 	local total = AH.GetNumItemSearchResults(key)
-	-- an empty answer is asked once more before the item counts as gone
+	-- an empty answer is asked once more per item (not once per key) before it counts as gone
 	if total == 0 and not buy.retried then
 		buy.retried, buy.state, buy.t, buy.notBefore = true, "send", GetTime(), GetTime() + 1.5
 		Log("no results for %s, asking again", tostring(e.name))
@@ -1496,19 +1498,23 @@ local function ReadOffer()
 		SyncTicker()
 	elseif not buy.plain and not e.species then
 		-- the key built from the item link found nothing: the plain item key may be the one in use
-		buy.plain, buy.key, buy.state, buy.t, buy.retried = true, ItemKey(e, true), "send", GetTime(), nil
+		buy.plain, buy.key, buy.state, buy.t = true, ItemKey(e, true), "send", GetTime()
 		return
 	else
-		-- gone: on to the next item of the list
+		-- gone: on to the next item of the list, but not on and on through a list that is out of date
 		local nextOne = RemoveAndNext(e)
+		local skips = buy.skips + 1
 		wipe(buy)
-		Log("skipped %s", tostring(e.name))
+		Log("skipped %s (%d in a row)", tostring(e.name), skips)
 		Print(L["Skipped %s: no auction with a buyout left."]:format(e.link or e.name or "?"))
 		SetStatus(L["%s is no longer listed."]:format(e.link or e.name or "?"))
-		if nextOne then
+		if nextOne and skips < SKIP_LIMIT then
 			scrollTo = true
-			Check(nextOne)
+			Check(nextOne, nil, nil, skips)
 			return
+		elseif nextOne then
+			selected = nextOne
+			SetStatus(L["%d items in a row were gone. Scan again for the current auctions."]:format(skips))
 		end
 		SyncTicker()
 	end
@@ -1973,7 +1979,9 @@ local function Diagnose(e)
 		end
 	end
 	add("API says: source %s, look %s", SourceKnown(e.source) and "known" or "missing", VisualKnown(e) and "known" or "missing")
-	add("tooltip now: %s", tostring(TipState(e.suffixLink or e.id)))
+	local tipNow = TipState(e.suffixLink or e.id)
+	add("tooltip now: %s%s", tostring(tipNow), (tipNow == "known" and e.api)
+		and " (no collection line: this class cannot use it, the collection API decides)" or "")
 	add("global UNKNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN")))
 	add("global OTHER=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN")))
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))

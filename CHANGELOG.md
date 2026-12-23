@@ -38,6 +38,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 
 ### Fixes
 
+- Buying: an item the auction house no longer has is asked about at most three times, and after three items in a row that are gone the price check stops and asks for a new scan instead of going on through the list. Random suffix items show the tooltip of the suffix that is actually bought.
 - Fix: the settings toolkit no longer taints the game's popups and Escape menu (blocked actions such as stopping a cast or opening the spellbook).
 - Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).
 - Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
