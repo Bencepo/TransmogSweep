@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet.
 - Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload.
 - Random suffix items ("of the Bear"): the tooltip in the list shows the item with its suffix, with the same collection line TransmogSweep reads. The diagnosis (Alt+click) reads that tooltip too.
 - Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
