@@ -2417,7 +2417,7 @@ end
 -- round buttons), the search and filters in two rows under it.
 function ns.ModernLook()
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
-	if not (UI and UI.RoundButton and UI.SkinAHTabs) then return end
+	if not (UI and UI.RoundButton and UI.SkinAHTabs and UI.OnLook) then return end
 	ui.T = { bg = C.bg, panel = C.panel, line = C.line, well = C.well, text = C.text, muted = C.muted, accent = C.accent }
 	ui.art = UI:Art("TransmogSweep")
 	ui:ClearAllPoints()
@@ -2434,7 +2434,13 @@ function ns.ModernLook()
 	head:SetHeight(HEAD - 1)
 	local shade = head:CreateTexture(nil, "BACKGROUND")
 	shade:SetAllPoints()
-	shade:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], 0.6)
+	-- with a background colour of the player's own the header bar takes the header colour (kept
+	-- dark on a bright colour), so the name and the icons stay readable; repainted at once
+	UI:OnLook(shade, function()
+		local own = C.head and type(C.look) == "table" and C.look.bg
+		local c = own and C.head or C.panel
+		shade:SetColorTexture(c[1], c[2], c[3], own and 0.97 or 0.6)
+	end)
 	local hl = head:CreateTexture(nil, "ARTWORK")
 	hl:SetColorTexture(C.line[1], C.line[2], C.line[3], 1)
 	hl:SetHeight(1)
@@ -2551,21 +2557,28 @@ local function BuildUI()
 	ui:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, 27)
 	ui:SetFrameLevel(AuctionHouseFrame:GetFrameLevel() + 5)
 	ui:EnableMouse(true)
+	-- colours taken from the window look are repainted at once when it changes (BencepoUI 24)
+	local lib = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	local function onLook(t, fn)
+		if lib and lib.OnLook then lib:OnLook(t, fn) else fn(t) end
+	end
 	local bg = ui:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
-	bg:SetColorTexture(1, 1, 1, 1)
-	if db.style == "blizzard" then
-		-- void: violet at the top, fading to black
-		if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.02, 0.01, 0.03, 0.96), CreateColor(0.13, 0.05, 0.20, 0.96))) then
-			bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.95)
+	onLook(bg, function()
+		bg:SetColorTexture(1, 1, 1, 1)
+		if db.style == "blizzard" then
+			-- void: violet at the top, fading to black
+			if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.02, 0.01, 0.03, 0.96), CreateColor(0.13, 0.05, 0.20, 0.96))) then
+				bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.95)
+			end
+		else
+			-- the menus' warm black, a breath of the purple at the top
+			local top = { C.bg[1] * 0.7 + C.accent[1] * 0.12, C.bg[2] * 0.7 + C.accent[2] * 0.12, C.bg[3] * 0.7 + C.accent[3] * 0.12 }
+			if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(C.bg[1], C.bg[2], C.bg[3], 0.97), CreateColor(top[1], top[2], top[3], 0.97))) then
+				bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.97)
+			end
 		end
-	else
-		-- the menus' warm black, a breath of the purple at the top
-		local top = { C.bg[1] * 0.7 + C.accent[1] * 0.12, C.bg[2] * 0.7 + C.accent[2] * 0.12, C.bg[3] * 0.7 + C.accent[3] * 0.12 }
-		if not (CreateColor and pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(C.bg[1], C.bg[2], C.bg[3], 0.97), CreateColor(top[1], top[2], top[3], 0.97))) then
-			bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.97)
-		end
-	end
+	end)
 
 	-- top row: scan, search, slot, price limit, settings
 	ui.scan = FlatButton(ui, 120, 24, true)
@@ -2864,7 +2877,7 @@ local function BuildUI()
 	sb:SetObeyStepOnDrag(true)
 	local track = sb:CreateTexture(nil, "BACKGROUND")
 	track:SetAllPoints()
-	track:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], 0.8)
+	onLook(track, function() track:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], 0.8) end)
 	local thumb = sb:CreateTexture(nil, "OVERLAY")
 	thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.8)
 	thumb:SetSize(8, 36)
