@@ -1100,7 +1100,6 @@ end
 -- (all the same cage item) one row per species. Returns false while its item data is still loading.
 local function RecordPerItem(result)
 	local key, price = result.itemKey, result.minPrice
-	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	local petKind
 	local species = scan.mode == "pet" and (key.battlePetSpeciesID or 0) > 0 and key.battlePetSpeciesID or nil
@@ -1140,9 +1139,9 @@ end
 
 -- One browse result. Returns false while its item data is still loading.
 local function Record(result)
-	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
+	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	if (classID ~= 2 and classID ~= 4) or not SLOT_OF[inv] then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
