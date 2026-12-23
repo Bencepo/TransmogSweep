@@ -33,6 +33,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 - Shared settings window (BencepoUI 23): with a bright background colour of your own (white, silver grey, yellow) the panels, lists and round buttons stay dark enough for their texts and icons to stand out. The settings window keeps the style's own colours completely, frame lines included.
 - Window look (BencepoUI 24): the round settings and close buttons have no discs any more. With a background colour of your own the header bar takes a dark shade of it, so the name and the icons stay readable on a bright colour. A new background colour applies at once to the whole window (background, header, scroll bar, auction house tabs), no reload needed.
 - Window look (BencepoUI 25): with a background colour of your own the header is near black behind the logo, the name, the gear and the close button, and fades into your colour below, without a hard edge.
+- Auction house close button (BencepoUI 26): only the X, light grey and in the accent colour on hover, without the ring around it.
 - Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change.
 
 ### Fixes
