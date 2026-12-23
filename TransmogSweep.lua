@@ -336,97 +336,68 @@ local function LineIsRed(c)
 	return IsRed(c.r, c.g, c.b)
 end
 
--- The lines of an item's tooltip with their colour: { text, red }. Used by Diagnose.
--- itemID: an item ID, or an item link (random suffix items)
-local function ScanTipLines(itemID)
-	local lines = {}
-	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
+-- Walks the left lines of an item's tooltip (item ID, or an item link for random suffix items) in
+-- order: from C_TooltipInfo, else from the hidden scan tooltip. fn(text, red, i) runs for each line
+-- with text (red only with wantRed) until it returns a value, which is returned with the number of
+-- lines read. Callers check line 1 for a tooltip still loading.
+local function TipScan(item, fn, wantRed)
+	local get = C_TooltipInfo and (type(item) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
+	local n = 0
+	if get then
+		local ok, data = pcall(get, item)
 		local raw = ok and data and data.lines
 		if raw then
 			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
 			for i = 1, #raw do
 				local line = raw[i]
 				if surface and not line.leftText then pcall(surface, line) end
-				if line.leftText then
-					lines[#lines + 1] = { line.leftText, LineIsRed(line.leftColor) }
-				end
-			end
-			if lines[1] then return lines end
-		end
-	end
-	local tip = OpenScanTip(itemID)
-	for i = 1, tip:NumLines() do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then lines[#lines + 1] = { text, IsRed(fs:GetTextColor()) } end
-	end
-	tip:Hide()
-	return lines
-end
-
--- the texts only (used by Diagnose)
-local function TipLines(itemID)
-	local out = {}
-	for i, l in ipairs(ScanTipLines(itemID)) do out[i] = l[1] end
-	return out
-end
-
--- Read the tooltip verdict directly with early return and zero intermediate tables.
-local function TipState(itemID)
-	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		local raw = ok and data and data.lines
-		if raw and raw[1] then
-			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
-			local first
-			for i = 1, #raw do
-				local line = raw[i]
-				if surface and not line.leftText then pcall(surface, line) end
 				local text = line.leftText
 				if text then
-					if not first then
-						first = text
-						if first == "" or first == RETRIEVING_ITEM_INFO then return nil end
-					end
-					if text == TIP_UNKNOWN then return "unknown" end
-					if text == TIP_OTHER then return "other" end
-					if TIP_KNOWN and text == TIP_KNOWN then return "known" end
+					n = n + 1
+					local r = fn(text, wantRed and LineIsRed(line.leftColor), n)
+					if r ~= nil then return r, n end
 				end
 			end
-			if first then return "known" end
+			if n > 0 then return nil, n end
 		end
 	end
-	local tip = OpenScanTip(itemID)
-	local result, first
+	local tip = OpenScanTip(item)
+	local r
 	for i = 1, tip:NumLines() do
 		local fs = GetScanTipLeft(i)
 		local text = fs and fs:GetText()
 		if text then
-			if not first then
-				first = text
-				if first == "" or first == RETRIEVING_ITEM_INFO then break end
-			end
-			if text == TIP_UNKNOWN then
-				result = "unknown"
-				break
-			end
-			if text == TIP_OTHER then
-				result = "other"
-				break
-			end
-			if TIP_KNOWN and text == TIP_KNOWN then
-				result = "known"
-				break
-			end
+			n = n + 1
+			r = fn(text, wantRed and IsRed(fs:GetTextColor()), n)
+			if r ~= nil then break end
 		end
 	end
 	tip:Hide()
-	if result then return result end
-	if not first or first == "" or first == RETRIEVING_ITEM_INFO then return nil end
-	return "known" -- loaded tooltip without a "not collected" line
+	return r, n
+end
+
+-- "loading" for the first line of a tooltip whose item data has not arrived yet
+local function TipLoading(text, i)
+	if i == 1 and (text == "" or text == RETRIEVING_ITEM_INFO) then return "loading" end
+end
+
+-- The tooltip verdict of an appearance: "unknown", "other" or "known" (a loaded tooltip without a
+-- "not collected" line). nil: not loaded yet.
+local TipState
+do
+	local function line(text, _, i)
+		local r = TipLoading(text, i)
+		if r then return r end
+		if text == TIP_UNKNOWN then return "unknown" end
+		if text == TIP_OTHER then return "other" end
+		if TIP_KNOWN and text == TIP_KNOWN then return "known" end
+	end
+
+	TipState = function(item)
+		local r, n = TipScan(item, line)
+		if r == "loading" or (not r and n == 0) then return nil end
+		return r or "known"
+	end
 end
 
 local function LookMissing(e)
@@ -570,59 +541,26 @@ local function ParseRecipeLine(rawText, red, lineIdx, st)
 	return nil, nil
 end
 
-local function RecipeState(itemID)
-	local st
-	local skillRed, otherRed = false, false
-	local lineIdx = 0
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		local raw = ok and data and data.lines
-		if raw and raw[1] then
-			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
-			for i = 1, #raw do
-				local line = raw[i]
-				if surface and not line.leftText then pcall(surface, line) end
-				local text = line.leftText
-				if text then
-					lineIdx = lineIdx + 1
-					if lineIdx == 1 then
-						if text == "" or text == RETRIEVING_ITEM_INFO then return nil end
-						st = { known = false, canLearn = true }
-					end
-					local sr, orr = ParseRecipeLine(text, lineIdx > 1 and LineIsRed(line.leftColor) or false, lineIdx, st)
-					if sr ~= nil then skillRed = sr end
-					if orr then otherRed = true end
-				end
-			end
-			if st then
-				st.canLearn = not skillRed and not otherRed
-				return st
-			end
-		end
+local RecipeState
+do
+	local st, skillRed, otherRed -- the tooltip being read
+	local function line(text, red, i)
+		if TipLoading(text, i) then return "loading" end
+		if i == 1 then st = { known = false, canLearn = true } end
+		local sr, orr = ParseRecipeLine(text, i > 1 and red or false, i, st)
+		if sr ~= nil then skillRed = sr end
+		if orr then otherRed = true end
 	end
-	local tip = OpenScanTip(itemID)
-	for i = 1, tip:NumLines() do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then
-			lineIdx = lineIdx + 1
-			if lineIdx == 1 then
-				if text == "" or text == RETRIEVING_ITEM_INFO then
-					st = nil
-					break
-				end
-				st = { known = false, canLearn = true }
-			end
-			local sr, orr = ParseRecipeLine(text, lineIdx > 1 and IsRed(fs:GetTextColor()) or false, lineIdx, st)
-			if sr ~= nil then skillRed = sr end
-			if orr then otherRed = true end
-		end
+
+	RecipeState = function(itemID)
+		st, skillRed, otherRed = nil, false, false
+		local r = TipScan(itemID, line, true)
+		local out = st
+		st = nil
+		if r == "loading" or not out then return nil end
+		out.canLearn = not skillRed and not otherRed
+		return out
 	end
-	tip:Hide()
-	if not st then return nil end
-	st.canLearn = not skillRed and not otherRed
-	return st
 end
 
 local function RecipeKnownCache()
@@ -648,7 +586,14 @@ Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"], toy = L["Toy"] }
 Pet.TOY_TEXT = Global("TOY") or "Toy"
 Pet.toy = {} -- itemID -> settled IsToy answer, asked once per session
 
--- Is this item a toy? true, false, or nil while its tooltip is loading.
+-- Is this item a toy? true, false, or nil while its tooltip is loading. The toy line is among the
+-- first four.
+function Pet.ToyLine(text, _, i)
+	if TipLoading(text, i) then return "loading" end
+	if i > 4 then return false end
+	if text == Pet.TOY_TEXT then return true end
+end
+
 function Pet.IsToy(itemID)
 	local cached = Pet.toy[itemID]
 	if cached ~= nil then return cached end
@@ -659,21 +604,9 @@ function Pet.IsToy(itemID)
 			return true
 		end
 	end
-	local tip = OpenScanTip(itemID)
+	local r, n = TipScan(itemID, Pet.ToyLine)
 	local result
-	for i = 1, min(tip:NumLines(), 4) do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then
-			if i == 1 and (text == "" or text == RETRIEVING_ITEM_INFO) then break end
-			result = false
-			if text == Pet.TOY_TEXT then
-				result = true
-				break
-			end
-		end
-	end
-	tip:Hide()
+	if r == true or r == false then result = r elseif r == nil and n > 0 then result = false end
 	Pet.toy[itemID] = result
 	return result
 end
@@ -734,46 +667,17 @@ end
 -- Known when either says so. nil: the tooltip is still loading.
 -- The journal is asked first: it is cheap and settles owned items without a tooltip.
 -- A caged pet's tooltip is the cage's, so for those only the journal counts (no answer: listed).
+function Pet.KnownLine(text, _, i)
+	if TipLoading(text, i) then return "loading" end
+	if LineKnown(text) then return true end
+end
+
 function Pet.Known(e)
 	local journal = Pet.Journal(e)
 	if journal or e.species then return journal or false end
-	local itemID = e.id
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
-	local raw, tip
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		raw = ok and data and data.lines
-	end
-	if not (raw and raw[1]) then
-		raw = nil
-		tip = OpenScanTip(itemID)
-	end
-	local surface = raw and TooltipUtil and TooltipUtil.SurfaceArgs
-	local loaded, said = false, false
-	for i = 1, raw and #raw or tip:NumLines() do
-		local text
-		if raw then
-			local line = raw[i]
-			if surface and not line.leftText then pcall(surface, line) end
-			text = line.leftText
-		else
-			local fs = GetScanTipLeft(i)
-			text = fs and fs:GetText()
-		end
-		if text then
-			if not loaded then
-				if text == "" or text == RETRIEVING_ITEM_INFO then break end
-				loaded = true
-			end
-			if LineKnown(text) then
-				said = true
-				break
-			end
-		end
-	end
-	if tip then tip:Hide() end
-	if said then return true end
-	if not loaded then return nil end
+	local r, n = TipScan(e.id, Pet.KnownLine)
+	if r == true then return true end
+	if r == "loading" or n == 0 then return nil end
 	return false
 end
 end
@@ -2008,6 +1912,12 @@ end
 local function Diagnose(e)
 	local out = {}
 	local function add(fmt, ...) out[#out + 1] = fmt:format(...) end
+	-- the tooltip's lines with their colour: { text, red }
+	local function tipLines(item)
+		local lines = {}
+		TipScan(item, function(text, red) lines[#lines + 1] = { text, red and true or false } end, true)
+		return lines
+	end
 	local function call(fn, ...)
 		if not fn then return "n/a" end
 		local res = { pcall(fn, ...) }
@@ -2047,7 +1957,7 @@ local function Diagnose(e)
 	end
 	if e.kind == "pet" or e.kind == "recipe" then
 		add("tooltip lines (red marked with !):")
-		for _, l in ipairs(ScanTipLines(e.id)) do
+		for _, l in ipairs(tipLines(e.id)) do
 			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
 		end
 		add("purchase log:")
@@ -2085,7 +1995,7 @@ local function Diagnose(e)
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))
 	add("tooltip lines:")
 	if e.suffixLink then add("suffix link: %s", e.suffixLink) end
-	for _, line in ipairs(TipLines(e.suffixLink or e.id)) do add("  %s", line:gsub("|", "||")) end
+	for _, l in ipairs(tipLines(e.suffixLink or e.id)) do add("  %s", (l[1]:gsub("|", "||"))) end
 	add("purchase log:")
 	for _, line in ipairs(log) do add("  %s", line) end
 	ns.ShowDiag(tconcat(out, "\n"))
