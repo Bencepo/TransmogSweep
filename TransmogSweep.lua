@@ -2331,44 +2331,55 @@ local function ApplyColumns()
 	end
 end
 
--- Debounce typing in search and max-gold boxes (~0.18s) without per-keystroke closures.
-local debounce = { searchDue = 0, searchActive = false, maxDue = 0, maxActive = false }
-function debounce.ApplySearch()
-	debounce.searchDue = 0
+-- Typing in the search and max gold boxes applies once it pauses for 0.18 s, with one timer per
+-- box (no closure per keystroke).
+local debounce = {}
+function debounce.New(apply)
+	local d = { due = 0, active = false }
+	function d.Apply()
+		d.due = 0
+		apply()
+	end
+	function d.Fire()
+		local left = d.due - GetTime()
+		if left > 0.01 then
+			C_Timer.After(left, d.Fire)
+			return
+		end
+		d.active = false
+		if d.due > 0 then d.Apply() end
+	end
+	-- the box's text changed: an empty box applies at once, the value already applied does nothing
+	function d.Typed(text, same)
+		if text == "" then return d.Apply() end
+		if same then
+			d.due = 0
+			return
+		end
+		d.due = GetTime() + 0.18
+		if not d.active then
+			d.active = true
+			C_Timer.After(0.18, d.Fire)
+		end
+	end
+	return d
+end
+debounce.search = debounce.New(function()
 	if not ui or not ui.search then return end
 	local text = ui.search:GetText() or ""
 	if text ~= db.search then
 		db.search = text
 		Changed()
 	end
-end
-function debounce.OnSearch()
-	local left = debounce.searchDue - GetTime()
-	if left > 0.01 then
-		C_Timer.After(left, debounce.OnSearch)
-		return
-	end
-	debounce.searchActive = false
-	if debounce.searchDue > 0 then debounce.ApplySearch() end
-end
-function debounce.ApplyMax()
-	debounce.maxDue = 0
+end)
+debounce.max = debounce.New(function()
 	if not ui or not ui.maxBox then return end
 	local v = tonumber(ui.maxBox:GetText()) or 0
 	if v ~= db.maxGold then
 		db.maxGold = v
 		Changed()
 	end
-end
-function debounce.OnMax()
-	local left = debounce.maxDue - GetTime()
-	if left > 0.01 then
-		C_Timer.After(left, debounce.OnMax)
-		return
-	end
-	debounce.maxActive = false
-	if debounce.maxDue > 0 then debounce.ApplyMax() end
-end
+end)
 
 -- The menu look (every style but Blizzard's): the tab covers the auction house's frame with a
 -- header of its own (logo, name, the three lists as a segmented control, settings and close as
@@ -2553,22 +2564,10 @@ local function BuildUI()
 	search:SetPoint("LEFT", ui.scan, "RIGHT", 14, 0)
 	search:SetAutoFocus(false)
 	search:SetText(db.search or "")
-	search:HookScript("OnEnterPressed", debounce.ApplySearch)
+	search:HookScript("OnEnterPressed", debounce.search.Apply)
 	search:HookScript("OnTextChanged", function(self)
 		local text = self:GetText() or ""
-		if text == "" then
-			debounce.ApplySearch()
-			return
-		end
-		if text == db.search then
-			debounce.searchDue = 0
-			return
-		end
-		debounce.searchDue = GetTime() + 0.18
-		if not debounce.searchActive then
-			debounce.searchActive = true
-			C_Timer.After(0.18, debounce.OnSearch)
-		end
+		debounce.search.Typed(text, text == db.search)
 	end)
 	ui.search = search
 
@@ -2588,26 +2587,13 @@ local function BuildUI()
 	maxBox:SetMaxLetters(6)
 	maxBox:SetText((db.maxGold or 0) > 0 and tostring(db.maxGold) or "")
 	maxBox:SetScript("OnEnterPressed", function(self)
-		debounce.ApplyMax()
+		debounce.max.Apply()
 		self:ClearFocus()
 	end)
 	maxBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 	maxBox:HookScript("OnTextChanged", function(self)
 		local text = self:GetText() or ""
-		if text == "" then
-			debounce.ApplyMax()
-			return
-		end
-		local v = tonumber(text) or 0
-		if v == db.maxGold then
-			debounce.maxDue = 0
-			return
-		end
-		debounce.maxDue = GetTime() + 0.18
-		if not debounce.maxActive then
-			debounce.maxActive = true
-			C_Timer.After(0.18, debounce.OnMax)
-		end
+		debounce.max.Typed(text, (tonumber(text) or 0) == db.maxGold)
 	end)
 	ui.maxBox = maxBox
 	if db.style ~= "blizzard" then
@@ -3409,7 +3395,7 @@ function handlers.AUCTION_HOUSE_CLOSED()
 	ahOpen = false
 	if events then pcall(events.UnregisterEvent, events, "UI_ERROR_MESSAGE") end
 	asyncVerify.Cancel()
-	debounce.searchDue, debounce.maxDue = 0, 0
+	debounce.search.due, debounce.max.due = 0, 0
 	wipe(buy)
 	selected = nil
 	ClearPending(items)
