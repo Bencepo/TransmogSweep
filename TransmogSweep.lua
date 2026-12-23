@@ -10,7 +10,6 @@
 
 local ADDON, ns = ...
 local L = setmetatable({}, { __index = function(_, key) return key end })
-ns.L = L
 
 local AH = C_AuctionHouse
 local TC = C_TransmogCollection
@@ -75,9 +74,24 @@ local events
 local known = { src = {}, vis = {} } -- collected status, cleared when the collection changes
 local statusText = ""
 local mode = "mog"      -- the list shown: "mog" appearances, "recipe" recipes
--- per list: its last scan, and saveKey, where the saved variables keep it
-local store = { mog = { items = {}, listed = 0, saveKey = "last" }, recipe = { items = {}, listed = 0, saveKey = "lastRecipe" },
-	pet = { items = {}, listed = 0, saveKey = "lastPet" } }
+-- per list: its last scan, saveKey, where the saved variables keep it, and its texts
+local store = {
+	mog = { items = {}, listed = 0, saveKey = "last",
+		scanning = L["Scanning weapons and armor …"],
+		done = L["Scan done: %d uncollected appearances among %d items of gear."],
+		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."],
+		info = L["%d appearances listed · %d items of gear in the scan · scanned %s"] },
+	recipe = { items = {}, listed = 0, saveKey = "lastRecipe",
+		scanning = L["Scanning recipes …"],
+		done = L["Scan done: %d recipes to learn among %d recipes listed."],
+		noScan = L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."],
+		info = L["%d recipes listed · %d recipes in the scan · scanned %s"] },
+	pet = { items = {}, listed = 0, saveKey = "lastPet",
+		scanning = L["Scanning pets, mounts and toys …"],
+		done = L["Scan done: %d collectibles to get among %d listed."],
+		noScan = L["No scan yet. Click Scan: it reads pets, mounts and toys only and takes a few seconds."],
+		info = L["%d collectibles listed · %d items in the scan · scanned %s"] },
+}
 local ERR_DB_ERROR = Global("ERR_AUCTION_DATABASE_ERROR")
 
 local function SyncTicker()
@@ -95,7 +109,6 @@ local function Log(fmt, ...)
 	log[#log + 1] = ("%.2f  %s"):format(GetTime(), ok and text or fmt)
 	if #log > 60 then tremove(log, 1) end
 end
-ns.log = log
 
 local function Money(copper)
 	copper = floor((copper or 0) + 0.5)
@@ -336,97 +349,68 @@ local function LineIsRed(c)
 	return IsRed(c.r, c.g, c.b)
 end
 
--- The lines of an item's tooltip with their colour: { text, red }. Used by Diagnose.
--- itemID: an item ID, or an item link (random suffix items)
-local function ScanTipLines(itemID)
-	local lines = {}
-	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
+-- Walks the left lines of an item's tooltip (item ID, or an item link for random suffix items) in
+-- order: from C_TooltipInfo, else from the hidden scan tooltip. fn(text, red, i) runs for each line
+-- with text (red only with wantRed) until it returns a value, which is returned with the number of
+-- lines read. Callers check line 1 for a tooltip still loading.
+local function TipScan(item, fn, wantRed)
+	local get = C_TooltipInfo and (type(item) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
+	local n = 0
+	if get then
+		local ok, data = pcall(get, item)
 		local raw = ok and data and data.lines
 		if raw then
 			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
 			for i = 1, #raw do
 				local line = raw[i]
 				if surface and not line.leftText then pcall(surface, line) end
-				if line.leftText then
-					lines[#lines + 1] = { line.leftText, LineIsRed(line.leftColor) }
-				end
-			end
-			if lines[1] then return lines end
-		end
-	end
-	local tip = OpenScanTip(itemID)
-	for i = 1, tip:NumLines() do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then lines[#lines + 1] = { text, IsRed(fs:GetTextColor()) } end
-	end
-	tip:Hide()
-	return lines
-end
-
--- the texts only (used by Diagnose)
-local function TipLines(itemID)
-	local out = {}
-	for i, l in ipairs(ScanTipLines(itemID)) do out[i] = l[1] end
-	return out
-end
-
--- Read the tooltip verdict directly with early return and zero intermediate tables.
-local function TipState(itemID)
-	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		local raw = ok and data and data.lines
-		if raw and raw[1] then
-			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
-			local first
-			for i = 1, #raw do
-				local line = raw[i]
-				if surface and not line.leftText then pcall(surface, line) end
 				local text = line.leftText
 				if text then
-					if not first then
-						first = text
-						if first == "" or first == RETRIEVING_ITEM_INFO then return nil end
-					end
-					if text == TIP_UNKNOWN then return "unknown" end
-					if text == TIP_OTHER then return "other" end
-					if TIP_KNOWN and text == TIP_KNOWN then return "known" end
+					n = n + 1
+					local r = fn(text, wantRed and LineIsRed(line.leftColor), n)
+					if r ~= nil then return r, n end
 				end
 			end
-			if first then return "known" end
+			if n > 0 then return nil, n end
 		end
 	end
-	local tip = OpenScanTip(itemID)
-	local result, first
+	local tip = OpenScanTip(item)
+	local r
 	for i = 1, tip:NumLines() do
 		local fs = GetScanTipLeft(i)
 		local text = fs and fs:GetText()
 		if text then
-			if not first then
-				first = text
-				if first == "" or first == RETRIEVING_ITEM_INFO then break end
-			end
-			if text == TIP_UNKNOWN then
-				result = "unknown"
-				break
-			end
-			if text == TIP_OTHER then
-				result = "other"
-				break
-			end
-			if TIP_KNOWN and text == TIP_KNOWN then
-				result = "known"
-				break
-			end
+			n = n + 1
+			r = fn(text, wantRed and IsRed(fs:GetTextColor()), n)
+			if r ~= nil then break end
 		end
 	end
 	tip:Hide()
-	if result then return result end
-	if not first or first == "" or first == RETRIEVING_ITEM_INFO then return nil end
-	return "known" -- loaded tooltip without a "not collected" line
+	return r, n
+end
+
+-- "loading" for the first line of a tooltip whose item data has not arrived yet
+local function TipLoading(text, i)
+	if i == 1 and (text == "" or text == RETRIEVING_ITEM_INFO) then return "loading" end
+end
+
+-- The tooltip verdict of an appearance: "unknown", "other" or "known" (a loaded tooltip without a
+-- "not collected" line). nil: not loaded yet.
+local TipState
+do
+	local function line(text, _, i)
+		local r = TipLoading(text, i)
+		if r then return r end
+		if text == TIP_UNKNOWN then return "unknown" end
+		if text == TIP_OTHER then return "other" end
+		if TIP_KNOWN and text == TIP_KNOWN then return "known" end
+	end
+
+	TipState = function(item)
+		local r, n = TipScan(item, line)
+		if r == "loading" or (not r and n == 0) then return nil end
+		return r or "known"
+	end
 end
 
 local function LookMissing(e)
@@ -514,13 +498,19 @@ do
 	end
 end
 
-local KNOWN_TEXT = Global("ITEM_SPELL_KNOWN") or "Already known"
-local SKILL_PATTERN
-do
-	local fmt = Global("ITEM_MIN_SKILL") or "Requires %s (%d)"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	SKILL_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$"
+-- A pattern for a whole line made from one of the game's format strings ("Requires %s (%d)"):
+-- positions ("%1$s") dropped, magic characters escaped, %s and %d replaced by s and d (gsub
+-- replacements, so "%%d+" for "%d+"). nil when the game has no such string.
+local function LinePattern(fmt, s, d)
+	if not fmt then return nil end
+	fmt = fmt:gsub("%%%d%$", "%%"):gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+	if s then fmt = fmt:gsub("%%s", s) end
+	if d then fmt = fmt:gsub("%%d", d) end
+	return "^" .. fmt .. "$"
 end
+
+local KNOWN_TEXT = Global("ITEM_SPELL_KNOWN") or "Already known"
+local SKILL_PATTERN = LinePattern(Global("ITEM_MIN_SKILL") or "Requires %s (%d)", "(.+)", "(%%d+)")
 
 -- "Requires " in the client's language, for lines the full pattern misses
 local SKILL_PREFIX = ((Global("ITEM_MIN_SKILL") or "Requires %s (%d)"):match("^(.-)%%") or "Requires ")
@@ -532,18 +522,9 @@ local SKILL_PREFIX = ((Global("ITEM_MIN_SKILL") or "Requires %s (%d)"):match("^(
 -- recipe's own; specialisation and reputation lines count when red.
 local REQ_PATTERNS = {}
 for _, name in ipairs({ "ITEM_REQ_SKILL", "ITEM_REQ_REPUTATION" }) do
-	local fmt = Global(name)
-	if fmt then
-		fmt = fmt:gsub("%%%d%$", "%%")
-		REQ_PATTERNS[#REQ_PATTERNS + 1] = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", ".+") .. "$"
-	end
+	REQ_PATTERNS[#REQ_PATTERNS + 1] = LinePattern(Global(name), ".+")
 end
-local LEVEL_PATTERN
-do
-	local fmt = Global("ITEM_MIN_LEVEL") or "Requires Level %d"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	LEVEL_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
-end
+local LEVEL_PATTERN = LinePattern(Global("ITEM_MIN_LEVEL") or "Requires Level %d", nil, "%%d+")
 
 local function ParseRecipeLine(rawText, red, lineIdx, st)
 	local text = rawText
@@ -570,59 +551,26 @@ local function ParseRecipeLine(rawText, red, lineIdx, st)
 	return nil, nil
 end
 
-local function RecipeState(itemID)
-	local st
-	local skillRed, otherRed = false, false
-	local lineIdx = 0
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		local raw = ok and data and data.lines
-		if raw and raw[1] then
-			local surface = TooltipUtil and TooltipUtil.SurfaceArgs
-			for i = 1, #raw do
-				local line = raw[i]
-				if surface and not line.leftText then pcall(surface, line) end
-				local text = line.leftText
-				if text then
-					lineIdx = lineIdx + 1
-					if lineIdx == 1 then
-						if text == "" or text == RETRIEVING_ITEM_INFO then return nil end
-						st = { known = false, canLearn = true }
-					end
-					local sr, orr = ParseRecipeLine(text, lineIdx > 1 and LineIsRed(line.leftColor) or false, lineIdx, st)
-					if sr ~= nil then skillRed = sr end
-					if orr then otherRed = true end
-				end
-			end
-			if st then
-				st.canLearn = not skillRed and not otherRed
-				return st
-			end
-		end
+local RecipeState
+do
+	local st, skillRed, otherRed -- the tooltip being read
+	local function line(text, red, i)
+		if TipLoading(text, i) then return "loading" end
+		if i == 1 then st = { known = false, canLearn = true } end
+		local sr, orr = ParseRecipeLine(text, i > 1 and red or false, i, st)
+		if sr ~= nil then skillRed = sr end
+		if orr then otherRed = true end
 	end
-	local tip = OpenScanTip(itemID)
-	for i = 1, tip:NumLines() do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then
-			lineIdx = lineIdx + 1
-			if lineIdx == 1 then
-				if text == "" or text == RETRIEVING_ITEM_INFO then
-					st = nil
-					break
-				end
-				st = { known = false, canLearn = true }
-			end
-			local sr, orr = ParseRecipeLine(text, lineIdx > 1 and IsRed(fs:GetTextColor()) or false, lineIdx, st)
-			if sr ~= nil then skillRed = sr end
-			if orr then otherRed = true end
-		end
+
+	RecipeState = function(itemID)
+		st, skillRed, otherRed = nil, false, false
+		local r = TipScan(itemID, line, true)
+		local out = st
+		st = nil
+		if r == "loading" or not out then return nil end
+		out.canLearn = not skillRed and not otherRed
+		return out
 	end
-	tip:Hide()
-	if not st then return nil end
-	st.canLearn = not skillRed and not otherRed
-	return st
 end
 
 local function RecipeKnownCache()
@@ -648,7 +596,14 @@ Pet.KIND_NAMES = { pet = L["Pet"], mount = L["Mount"], toy = L["Toy"] }
 Pet.TOY_TEXT = Global("TOY") or "Toy"
 Pet.toy = {} -- itemID -> settled IsToy answer, asked once per session
 
--- Is this item a toy? true, false, or nil while its tooltip is loading.
+-- Is this item a toy? true, false, or nil while its tooltip is loading. The toy line is among the
+-- first four.
+function Pet.ToyLine(text, _, i)
+	if TipLoading(text, i) then return "loading" end
+	if i > 4 then return false end
+	if text == Pet.TOY_TEXT then return true end
+end
+
 function Pet.IsToy(itemID)
 	local cached = Pet.toy[itemID]
 	if cached ~= nil then return cached end
@@ -659,21 +614,9 @@ function Pet.IsToy(itemID)
 			return true
 		end
 	end
-	local tip = OpenScanTip(itemID)
+	local r, n = TipScan(itemID, Pet.ToyLine)
 	local result
-	for i = 1, min(tip:NumLines(), 4) do
-		local fs = GetScanTipLeft(i)
-		local text = fs and fs:GetText()
-		if text then
-			if i == 1 and (text == "" or text == RETRIEVING_ITEM_INFO) then break end
-			result = false
-			if text == Pet.TOY_TEXT then
-				result = true
-				break
-			end
-		end
-	end
-	tip:Hide()
+	if r == true or r == false then result = r elseif r == nil and n > 0 then result = false end
 	Pet.toy[itemID] = result
 	return result
 end
@@ -687,11 +630,7 @@ function Pet.KindOf(itemID, classID, subID)
 	if toy == nil then return false end
 	return toy and "toy" or nil
 end
-do
-	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	Pet.KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
-end
+Pet.KNOWN_PATTERN = LinePattern(Global("ITEM_PET_KNOWN") or "Collected (%d/%d)", nil, "%%d+")
 
 -- What the pet and mount journals say about an entry: true collected, false not, nil no answer.
 -- Caged battle pets (e.species) are asked by species: their item is the same cage for all.
@@ -734,46 +673,17 @@ end
 -- Known when either says so. nil: the tooltip is still loading.
 -- The journal is asked first: it is cheap and settles owned items without a tooltip.
 -- A caged pet's tooltip is the cage's, so for those only the journal counts (no answer: listed).
+function Pet.KnownLine(text, _, i)
+	if TipLoading(text, i) then return "loading" end
+	if LineKnown(text) then return true end
+end
+
 function Pet.Known(e)
 	local journal = Pet.Journal(e)
 	if journal or e.species then return journal or false end
-	local itemID = e.id
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
-	local raw, tip
-	if getByID then
-		local ok, data = pcall(getByID, itemID)
-		raw = ok and data and data.lines
-	end
-	if not (raw and raw[1]) then
-		raw = nil
-		tip = OpenScanTip(itemID)
-	end
-	local surface = raw and TooltipUtil and TooltipUtil.SurfaceArgs
-	local loaded, said = false, false
-	for i = 1, raw and #raw or tip:NumLines() do
-		local text
-		if raw then
-			local line = raw[i]
-			if surface and not line.leftText then pcall(surface, line) end
-			text = line.leftText
-		else
-			local fs = GetScanTipLeft(i)
-			text = fs and fs:GetText()
-		end
-		if text then
-			if not loaded then
-				if text == "" or text == RETRIEVING_ITEM_INFO then break end
-				loaded = true
-			end
-			if LineKnown(text) then
-				said = true
-				break
-			end
-		end
-	end
-	if tip then tip:Hide() end
-	if said then return true end
-	if not loaded then return nil end
+	local r, n = TipScan(e.id, Pet.KnownLine)
+	if r == true then return true end
+	if r == "loading" or n == 0 then return nil end
 	return false
 end
 end
@@ -877,7 +787,6 @@ local function ColorFits(e)
 	end
 	return false
 end
-ns.ColorFits = ColorFits
 
 -- Frame-budgeted async verification for entries missing tooltip verdicts (e.g. recipes after
 -- login/skill gain, or items whose tooltip was still loading during the scan).
@@ -1096,21 +1005,19 @@ local function BuildView()
 				if wantTip and e.tip == nil and (failed[e.id] or 0) < 3 then
 					queue[#queue + 1] = e
 				end
-				if db.unique then
-					if LookMissing(e)
-						and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
-							or (searchDeep and LookText(e):find(search, 1, true)))
-						and ColorFits(e) then
-						sameLook[hk] = (sameLook[hk] or 0) + 1
-						-- with a net cost limit the item that costs least after vending it, else the cheapest
-						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
-					end
-				elseif SourceMissing(e)
+				-- unique: the look is missing; completionist: this item's own source
+				if (db.unique and LookMissing(e) or not db.unique and SourceMissing(e))
 					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
 						or (searchDeep and LookText(e):find(search, 1, true)))
 					and ColorFits(e) then
-					e.alts = nil
-					view[#view + 1] = e
+					if db.unique then
+						sameLook[hk] = (sameLook[hk] or 0) + 1
+						-- with a net cost limit the item that costs least after vending it, else the cheapest
+						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
+					else
+						e.alts = nil
+						view[#view + 1] = e
+					end
 				end
 			end
 		end
@@ -1136,7 +1043,6 @@ local function Changed()
 	if Redraw then Redraw() end
 	if settingsWin then settingsWin:Refresh() end
 end
-ns.Changed = Changed
 
 ---------------------------------------------------------------------------
 -- Scan: one browse search for weapons and armor, grouped by item
@@ -1194,7 +1100,6 @@ end
 -- (all the same cage item) one row per species. Returns false while its item data is still loading.
 local function RecordPerItem(result)
 	local key, price = result.itemKey, result.minPrice
-	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	local petKind
 	local species = scan.mode == "pet" and (key.battlePetSpeciesID or 0) > 0 and key.battlePetSpeciesID or nil
@@ -1234,9 +1139,9 @@ end
 
 -- One browse result. Returns false while its item data is still loading.
 local function Record(result)
-	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
+	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	if (classID ~= 2 and classID ~= 4) or not SLOT_OF[inv] then return true end
 	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
@@ -1319,13 +1224,7 @@ local function FinishScan(failed)
 		Redraw()
 	else
 		Changed()
-		if mode == "recipe" then
-			SetStatus(L["Scan done: %d recipes to learn among %d recipes listed."]:format(#view, listed))
-		elseif mode == "pet" then
-			SetStatus(L["Scan done: %d collectibles to get among %d listed."]:format(#view, listed))
-		else
-			SetStatus(L["Scan done: %d uncollected appearances among %d items of gear."]:format(#view, listed))
-		end
+		SetStatus(store[mode].done:format(#view, listed))
 	end
 end
 
@@ -1344,8 +1243,7 @@ local function StartScan()
 	wipe(scan)
 	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
-	SetStatus(mode == "recipe" and L["Scanning recipes …"] or mode == "pet" and L["Scanning pets, mounts and toys …"]
-		or L["Scanning weapons and armor …"])
+	SetStatus(store[mode].scanning)
 	SyncTicker()
 	Redraw()
 end
@@ -1465,21 +1363,21 @@ local function ScanTick(now)
 			dirty = true
 			if not buy.state then Redraw() end
 		end
-		if scan.vi >= #list and pets then
+		if scan.vi < #list then return end
+		if pets then
 			for k, e in pairs(scan.items) do
 				if e.ps then scan.items[k] = nil end
 			end
-			FinishScan()
-		elseif scan.vi >= #list and recipes then
+		elseif recipes then
+			-- the recipes found known join the character's cache; known ones leave the list
 			local knownCache = RecipeKnownCache()
 			for _, e in ipairs(list) do
 				if e.rs and e.rs.known then knownCache[e.id] = true end
 			end
 			for k, e in pairs(scan.items) do
-				if knownCache[e.id] or (e.rs and e.rs.known) then scan.items[k] = nil end
+				if knownCache[e.id] then scan.items[k] = nil end
 			end
-			FinishScan()
-		elseif scan.vi >= #list then
+		else
 			-- no tooltip says "not collected" at all: the client shows no transmog lines
 			-- (e.g. transmog switched off for this character). Then the collection API decides.
 			local said = 0
@@ -1500,8 +1398,8 @@ local function ScanTick(now)
 					if e.tip == "known" then scan.items[k] = nil end
 				end
 			end
-			FinishScan()
 		end
+		FinishScan()
 	end
 end
 
@@ -1721,7 +1619,7 @@ end
 ns.PurchaseFailed = PurchaseFailed
 
 -- In case the client sends no purchase event: the "You won an auction for ..." line.
-local WON_PATTERN = ERR_AUCTION_WON_S and ("^" .. ERR_AUCTION_WON_S:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
+local WON_PATTERN = LinePattern(ERR_AUCTION_WON_S, "(.+)")
 local function WonMessage(msg)
 	if buy.state ~= "buying" or not WON_PATTERN or type(msg) ~= "string" then return end
 	if issecretvalue and issecretvalue(msg) then return end
@@ -1865,7 +1763,6 @@ local function SizeTab()
 	if not tabButton or not PanelTemplates_TabResize then return end
 	if SmallTab() then PanelTemplates_TabResize(tabButton, 0, nil, 36) else PanelTemplates_TabResize(tabButton, 20, nil, 70) end
 end
-ns.SizeTab = SizeTab
 
 ---------------------------------------------------------------------------
 -- The window inside the auction house
@@ -1873,10 +1770,6 @@ ns.SizeTab = SizeTab
 
 local BOTTOM = 48  -- room under the list
 local rowsShown = 12
-
-local function SlotName(key)
-	return SLOT_NAMES[key] or SLOTS[1][2]
-end
 
 -- A list to pick from under a button (our own: Blizzard's menu API did not open in Forever).
 local pick
@@ -1987,11 +1880,6 @@ local function SetMode(m)
 	SetStatus("")
 	Changed()
 end
-ns.SetMode = SetMode
-
-local function ColorName(key)
-	return COLOR_NAMES[key] or COLORS[1][2]
-end
 
 local function HideAppearance(e)
 	db.hidden[HideKey(e)] = true
@@ -2008,6 +1896,12 @@ end
 local function Diagnose(e)
 	local out = {}
 	local function add(fmt, ...) out[#out + 1] = fmt:format(...) end
+	-- the tooltip's lines with their colour: { text, red }
+	local function tipLines(item)
+		local lines = {}
+		TipScan(item, function(text, red) lines[#lines + 1] = { text, red and true or false } end, true)
+		return lines
+	end
 	local function call(fn, ...)
 		if not fn then return "n/a" end
 		local res = { pcall(fn, ...) }
@@ -2047,7 +1941,7 @@ local function Diagnose(e)
 	end
 	if e.kind == "pet" or e.kind == "recipe" then
 		add("tooltip lines (red marked with !):")
-		for _, l in ipairs(ScanTipLines(e.id)) do
+		for _, l in ipairs(tipLines(e.id)) do
 			add("  %s[%s]", l[2] and "! " or "", (l[1]:gsub("|", "||"):gsub("\r", "\\r"):gsub("\n", "\\n")))
 		end
 		add("purchase log:")
@@ -2085,7 +1979,7 @@ local function Diagnose(e)
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))
 	add("tooltip lines:")
 	if e.suffixLink then add("suffix link: %s", e.suffixLink) end
-	for _, line in ipairs(TipLines(e.suffixLink or e.id)) do add("  %s", line:gsub("|", "||")) end
+	for _, l in ipairs(tipLines(e.suffixLink or e.id)) do add("  %s", (l[1]:gsub("|", "||"))) end
 	add("purchase log:")
 	for _, line in ipairs(log) do add("  %s", line) end
 	ns.ShowDiag(tconcat(out, "\n"))
@@ -2237,6 +2131,18 @@ local HEADS = {
 	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
 }
 
+-- The item's name in its quality colour, for a row or a tile.
+function ns.SetName(fs, e)
+	local q = e.quality
+	if not q then
+		q = select(3, GetItemInfo(e.id))
+		e.quality = q
+	end
+	local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+	fs:SetText(e.name or e.link or "?")
+	if qc then fs:SetTextColor(qc.r, qc.g, qc.b) else fs:SetTextColor(1, 1, 1) end
+end
+
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
@@ -2252,16 +2158,7 @@ local function RedrawRows()
 		row.e = e or nil
 		if e then
 			row.icon:SetTexture(e.icon)
-			local r, g, b = 1, 1, 1
-			local q = e.quality
-			if not q then
-				q = select(3, GetItemInfo(e.id))
-				e.quality = q
-			end
-			local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-			if qc then r, g, b = qc.r, qc.g, qc.b end
-			row.name:SetText(e.name or e.link or "?")
-			row.name:SetTextColor(r or 1, g or 1, b or 1)
+			ns.SetName(row.name, e)
 			if e.kind == "pet" then
 				row.slot:SetText(Pet.KIND_NAMES[e.petKind] or "")
 				row.type:SetText(e.subName or "")
@@ -2311,13 +2208,9 @@ local function RedrawChrome()
 	local recipes = mode == "recipe"
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
-		ui.info:SetText(recipes and L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."]
-			or pets and L["No scan yet. Click Scan: it reads pets, mounts and toys only and takes a few seconds."]
-			or L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."])
+		ui.info:SetText(store[mode].noScan)
 	elseif dataAt then
-		ui.info:SetText((recipes and L["%d recipes listed · %d recipes in the scan · scanned %s"]
-			or pets and L["%d collectibles listed · %d items in the scan · scanned %s"]
-			or L["%d appearances listed · %d items of gear in the scan · scanned %s"]):format(#view, listed, Ago(dataAt)))
+		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
@@ -2329,10 +2222,10 @@ local function RedrawChrome()
 	elseif pets then
 		slotText = Pet.KIND_LABELS[db.petKind] or Pet.KINDS[1][2]
 	else
-		slotText = SlotName(db.slot)
+		slotText = SLOT_NAMES[db.slot] or SLOTS[1][2]
 	end
 	ui.slot:SetText(slotText .. "  |cffa335eev|r")
-	ui.color:SetText(ColorName(db.color or "any") .. "  |cffa335eev|r")
+	ui.color:SetText((COLOR_NAMES[db.color] or COLORS[1][2]) .. "  |cffa335eev|r")
 	ui.unique:Sync()
 	ui.class:Sync()
 	ui.learnable:Sync()
@@ -2377,7 +2270,6 @@ Redraw = function()
 	RedrawRows()
 	RedrawChrome()
 end
-ns.Redraw = function() Redraw() end
 
 local function Layout()
 	local h = ui.list:GetHeight()
@@ -2428,44 +2320,55 @@ local function ApplyColumns()
 	end
 end
 
--- Debounce typing in search and max-gold boxes (~0.18s) without per-keystroke closures.
-local debounce = { searchDue = 0, searchActive = false, maxDue = 0, maxActive = false }
-function debounce.ApplySearch()
-	debounce.searchDue = 0
+-- Typing in the search and max gold boxes applies once it pauses for 0.18 s, with one timer per
+-- box (no closure per keystroke).
+local debounce = {}
+function debounce.New(apply)
+	local d = { due = 0, active = false }
+	function d.Apply()
+		d.due = 0
+		apply()
+	end
+	function d.Fire()
+		local left = d.due - GetTime()
+		if left > 0.01 then
+			C_Timer.After(left, d.Fire)
+			return
+		end
+		d.active = false
+		if d.due > 0 then d.Apply() end
+	end
+	-- the box's text changed: an empty box applies at once, the value already applied does nothing
+	function d.Typed(text, same)
+		if text == "" then return d.Apply() end
+		if same then
+			d.due = 0
+			return
+		end
+		d.due = GetTime() + 0.18
+		if not d.active then
+			d.active = true
+			C_Timer.After(0.18, d.Fire)
+		end
+	end
+	return d
+end
+debounce.search = debounce.New(function()
 	if not ui or not ui.search then return end
 	local text = ui.search:GetText() or ""
 	if text ~= db.search then
 		db.search = text
 		Changed()
 	end
-end
-function debounce.OnSearch()
-	local left = debounce.searchDue - GetTime()
-	if left > 0.01 then
-		C_Timer.After(left, debounce.OnSearch)
-		return
-	end
-	debounce.searchActive = false
-	if debounce.searchDue > 0 then debounce.ApplySearch() end
-end
-function debounce.ApplyMax()
-	debounce.maxDue = 0
+end)
+debounce.max = debounce.New(function()
 	if not ui or not ui.maxBox then return end
 	local v = tonumber(ui.maxBox:GetText()) or 0
 	if v ~= db.maxGold then
 		db.maxGold = v
 		Changed()
 	end
-end
-function debounce.OnMax()
-	local left = debounce.maxDue - GetTime()
-	if left > 0.01 then
-		C_Timer.After(left, debounce.OnMax)
-		return
-	end
-	debounce.maxActive = false
-	if debounce.maxDue > 0 then debounce.ApplyMax() end
-end
+end)
 
 -- The menu look (every style but Blizzard's): the tab covers the auction house's frame with a
 -- header of its own (logo, name, the three lists as a segmented control, settings and close as
@@ -2650,22 +2553,10 @@ local function BuildUI()
 	search:SetPoint("LEFT", ui.scan, "RIGHT", 14, 0)
 	search:SetAutoFocus(false)
 	search:SetText(db.search or "")
-	search:HookScript("OnEnterPressed", debounce.ApplySearch)
+	search:HookScript("OnEnterPressed", debounce.search.Apply)
 	search:HookScript("OnTextChanged", function(self)
 		local text = self:GetText() or ""
-		if text == "" then
-			debounce.ApplySearch()
-			return
-		end
-		if text == db.search then
-			debounce.searchDue = 0
-			return
-		end
-		debounce.searchDue = GetTime() + 0.18
-		if not debounce.searchActive then
-			debounce.searchActive = true
-			C_Timer.After(0.18, debounce.OnSearch)
-		end
+		debounce.search.Typed(text, text == db.search)
 	end)
 	ui.search = search
 
@@ -2685,26 +2576,13 @@ local function BuildUI()
 	maxBox:SetMaxLetters(6)
 	maxBox:SetText((db.maxGold or 0) > 0 and tostring(db.maxGold) or "")
 	maxBox:SetScript("OnEnterPressed", function(self)
-		debounce.ApplyMax()
+		debounce.max.Apply()
 		self:ClearFocus()
 	end)
 	maxBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 	maxBox:HookScript("OnTextChanged", function(self)
 		local text = self:GetText() or ""
-		if text == "" then
-			debounce.ApplyMax()
-			return
-		end
-		local v = tonumber(text) or 0
-		if v == db.maxGold then
-			debounce.maxDue = 0
-			return
-		end
-		debounce.maxDue = GetTime() + 0.18
-		if not debounce.maxActive then
-			debounce.maxActive = true
-			C_Timer.After(0.18, debounce.OnMax)
-		end
+		debounce.max.Typed(text, (tonumber(text) or 0) == db.maxGold)
 	end)
 	ui.maxBox = maxBox
 	if db.style ~= "blizzard" then
@@ -3001,14 +2879,7 @@ local function BuildUI()
 		t.e = e
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
-		local q = e.quality
-		if not q then
-			q = select(3, GetItemInfo(e.id))
-			e.quality = q
-		end
-		local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-		t.name:SetText(e.name or e.link or "?")
-		if qc then t.name:SetTextColor(qc.r, qc.g, qc.b) else t.name:SetTextColor(1, 1, 1) end
+		ns.SetName(t.name, e)
 		t.price:SetText(Money(e.price))
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
@@ -3392,7 +3263,6 @@ local function RecipesChanged()
 	coalesce.recipes = true
 	C_Timer.After(0, coalesce.FlushRecipes)
 end
-ns.RecipesChanged = RecipesChanged
 
 -- A pet or mount learned (or released): the pets and mounts are asked again.
 function coalesce.FlushPets()
@@ -3506,7 +3376,7 @@ function handlers.AUCTION_HOUSE_CLOSED()
 	ahOpen = false
 	if events then pcall(events.UnregisterEvent, events, "UI_ERROR_MESSAGE") end
 	asyncVerify.Cancel()
-	debounce.searchDue, debounce.maxDue = 0, 0
+	debounce.search.due, debounce.max.due = 0, 0
 	wipe(buy)
 	selected = nil
 	ClearPending(items)
@@ -3565,7 +3435,7 @@ function handlers.UI_ERROR_MESSAGE(msgType, msg)
 	PurchaseFailed(msg)
 end
 
-local LEARN_PATTERN = ERR_LEARN_RECIPE_S and ("^" .. ERR_LEARN_RECIPE_S:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", ".+") .. "$")
+local LEARN_PATTERN = LinePattern(ERR_LEARN_RECIPE_S, ".+")
 function handlers.CHAT_MSG_SYSTEM(msg)
 	if issecretvalue and issecretvalue(msg) then return end
 	if LEARN_PATTERN and type(msg) == "string" and msg:find(LEARN_PATTERN) then C_Timer.After(0.5, RecipesChanged) end

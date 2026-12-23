@@ -2,13 +2,30 @@
 
 ## Unreleased
 
-- Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet.
-- Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload.
-- Random suffix items ("of the Bear"): the tooltip in the list shows the item with its suffix, with the same collection line TransmogSweep reads. The diagnosis (Alt+click) reads that tooltip too.
-- Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
-- Fix: after hovering the Gallery, the first row of the List view no longer stays highlighted.
-- Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
-- Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).
+TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gallery view, a window look of your own, short commands, caged battle pets one by one, and fixes for taint, scans, random suffix items and the Gallery.
+
+### New
+
+- New command /tsw (or /transmogsweep) opens the settings.
+- Short command /ts opens the addon (next to the long one).
+- New: Gallery view, large icons with name and price; List and Gallery switch at the bottom. Gallery is the default. Same clicks and tooltips as the rows.
+- Appearance > window look: opacity and background colour of the addon's windows (apply at once; the settings window keeps its own colours and stays solid), the background can be switched off entirely, and an accent colour of your own (applies after a reload), with Reset look.
+- Colours of the logo: warm black with the epic purple. Settings > Appearance > Style: Logo, Slate or Graphite; applies after a reload.
+
+### Look
+
+- The tab in the menu look: it covers the auction house's frame with a header of its own (logo, name, Appearances / Recipes / Collectibles as a segmented control, settings and close as round buttons), search and filters in two rows under it.
+- The auction house tab in the menu's look: flat panels with a thin line, the input fields as dark wells, the gear as an icon. Appearance > Style "Blizzard (game look)" keeps the violet look of before.
+- Tab: logo and name centred in the header; Appearances / Recipes / Collectibles in their own row in the look of the buttons, all rows centred. The auction house's close button is hidden while the tab shows, and the auction house tabs at the bottom take the tab's look.
+- List and Gallery as symbols, Appearances / Recipes / Collectibles and Scan with symbols.
+- The auction house's own close button stays, drawn in the tab's round look (closing it from addon code taints the game's panels).
+- New look of the settings window: the logo large at the top with the name in Cinzel, Report a bug, Ko-fi and the website as round buttons, the main actions as tiles with icons, sections with icons and switches instead of tick boxes.
+- The settings window keeps Show hidden appearances and Forget purchases on top; the settings below are in sections that open and close with a click on their heading (List, Auction house, Recipes, General, Appearance), all closed at first. The window is only as tall as the open sections.
+- Section titles are centred; dropdowns stay inside the window (a long choice uses a smaller font) and show a chevron.
+- Settings: the options of a section are centred from top to bottom; with one column also from left to right.
+- Settings: switch labels and slider bars always stay inside their section (smaller font or a second line where needed).
+- No text in the windows is cut off any more: buttons, tiles and dropdowns grow or wrap to fit their text.
+- Readable without a background: with the window background off, the texts get an outline.
 - The logo in the game (header of the windows) is round now, without the dark square corners, so it fits every background colour.
 - Shared settings window (BencepoUI 20): simpler and faster code, no visible change.
 - Shared settings window (BencepoUI 21): the colour boxes of the window look (background and accent colour) open a small colour picker in the addon's look, with 16 presets and a hex field, instead of the game's. The prompt to reload after a style or accent change is a small window in the same look.
@@ -16,24 +33,18 @@
 - Shared settings window (BencepoUI 23): with a bright background colour of your own (white, silver grey, yellow) the panels, lists and round buttons stay dark enough for their texts and icons to stand out. The settings window keeps the style's own colours completely, frame lines included.
 - Window look (BencepoUI 24): the round settings and close buttons have no discs any more. With a background colour of your own the header bar takes a dark shade of it, so the name and the icons stay readable on a bright colour. A new background colour applies at once to the whole window (background, header, scroll bar, auction house tabs), no reload needed.
 - Window look (BencepoUI 25): with a background colour of your own the header is near black behind the logo, the name, the gear and the close button, and fades into your colour below, without a hard edge.
-- Readable without a background: with the window background off, the texts get an outline.
-- Appearance > window look: opacity and background colour of the addon's windows (apply at once; the settings window keeps its own colours and stays solid), the background can be switched off entirely, and an accent colour of your own (applies after a reload), with Reset look.
-- Short command /ts opens the addon (next to the long one).
+- Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change.
+
+### Fixes
+
 - Fix: the settings toolkit no longer taints the game's popups and Escape menu (blocked actions such as stopping a cast or opening the spellbook).
-- Settings: the options of a section are centred from top to bottom; with one column also from left to right.
-- Settings: switch labels and slider bars always stay inside their section (smaller font or a second line where needed).
-- The auction house's own close button stays, drawn in the tab's round look (closing it from addon code taints the game's panels).
-- Tab: logo and name centred in the header; Appearances / Recipes / Collectibles in their own row in the look of the buttons, all rows centred. The auction house's close button is hidden while the tab shows, and the auction house tabs at the bottom take the tab's look.
-- List and Gallery as symbols, Appearances / Recipes / Collectibles and Scan with symbols.
-- The tab in the menu look: it covers the auction house's frame with a header of its own (logo, name, Appearances / Recipes / Collectibles as a segmented control, settings and close as round buttons), search and filters in two rows under it.
-- New: Gallery view, large icons with name and price; List and Gallery switch at the bottom. Gallery is the default. Same clicks and tooltips as the rows.
-- Section titles are centred; dropdowns stay inside the window (a long choice uses a smaller font) and show a chevron.
-- The auction house tab in the menu's look: flat panels with a thin line, the input fields as dark wells, the gear as an icon. Appearance > Style "Blizzard (game look)" keeps the violet look of before.
-- No text in the windows is cut off any more: buttons, tiles and dropdowns grow or wrap to fit their text.
-- New look of the settings window: the logo large at the top with the name in Cinzel, Report a bug, Ko-fi and the website as round buttons, the main actions as tiles with icons, sections with icons and switches instead of tick boxes.
-- The settings window keeps Show hidden appearances and Forget purchases on top; the settings below are in sections that open and close with a click on their heading (List, Auction house, Recipes, General, Appearance), all closed at first. The window is only as tall as the open sections.
-- Colours of the logo: warm black with the epic purple. Settings > Appearance > Style: Logo, Slate or Graphite; applies after a reload.
-- New command /tsw (or /transmogsweep) opens the settings.
+- Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).
+- Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
+- Fix: after hovering the Gallery, the first row of the List view no longer stays highlighted.
+- Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
+- Random suffix items ("of the Bear"): the tooltip in the list shows the item with its suffix, with the same collection line TransmogSweep reads. The diagnosis (Alt+click) reads that tooltip too.
+- Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload.
+- Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet.
 
 ## 1.5.1
 
