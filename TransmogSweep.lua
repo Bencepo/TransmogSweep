@@ -10,7 +10,6 @@
 
 local ADDON, ns = ...
 local L = setmetatable({}, { __index = function(_, key) return key end })
-ns.L = L
 
 local AH = C_AuctionHouse
 local TC = C_TransmogCollection
@@ -110,7 +109,6 @@ local function Log(fmt, ...)
 	log[#log + 1] = ("%.2f  %s"):format(GetTime(), ok and text or fmt)
 	if #log > 60 then tremove(log, 1) end
 end
-ns.log = log
 
 local function Money(copper)
 	copper = floor((copper or 0) + 0.5)
@@ -789,7 +787,6 @@ local function ColorFits(e)
 	end
 	return false
 end
-ns.ColorFits = ColorFits
 
 -- Frame-budgeted async verification for entries missing tooltip verdicts (e.g. recipes after
 -- login/skill gain, or items whose tooltip was still loading during the scan).
@@ -1048,7 +1045,6 @@ local function Changed()
 	if Redraw then Redraw() end
 	if settingsWin then settingsWin:Refresh() end
 end
-ns.Changed = Changed
 
 ---------------------------------------------------------------------------
 -- Scan: one browse search for weapons and armor, grouped by item
@@ -1770,7 +1766,6 @@ local function SizeTab()
 	if not tabButton or not PanelTemplates_TabResize then return end
 	if SmallTab() then PanelTemplates_TabResize(tabButton, 0, nil, 36) else PanelTemplates_TabResize(tabButton, 20, nil, 70) end
 end
-ns.SizeTab = SizeTab
 
 ---------------------------------------------------------------------------
 -- The window inside the auction house
@@ -1778,10 +1773,6 @@ ns.SizeTab = SizeTab
 
 local BOTTOM = 48  -- room under the list
 local rowsShown = 12
-
-local function SlotName(key)
-	return SLOT_NAMES[key] or SLOTS[1][2]
-end
 
 -- A list to pick from under a button (our own: Blizzard's menu API did not open in Forever).
 local pick
@@ -1891,11 +1882,6 @@ local function SetMode(m)
 	if m == "recipe" and db.recipeProf ~= "all" and not MyProfessions()[db.recipeProf] then db.recipeProf = "all" end
 	SetStatus("")
 	Changed()
-end
-ns.SetMode = SetMode
-
-local function ColorName(key)
-	return COLOR_NAMES[key] or COLORS[1][2]
 end
 
 local function HideAppearance(e)
@@ -2236,10 +2222,10 @@ local function RedrawChrome()
 	elseif pets then
 		slotText = Pet.KIND_LABELS[db.petKind] or Pet.KINDS[1][2]
 	else
-		slotText = SlotName(db.slot)
+		slotText = SLOT_NAMES[db.slot] or SLOTS[1][2]
 	end
 	ui.slot:SetText(slotText .. "  |cffa335eev|r")
-	ui.color:SetText(ColorName(db.color or "any") .. "  |cffa335eev|r")
+	ui.color:SetText((COLOR_NAMES[db.color] or COLORS[1][2]) .. "  |cffa335eev|r")
 	ui.unique:Sync()
 	ui.class:Sync()
 	ui.learnable:Sync()
@@ -2284,7 +2270,6 @@ Redraw = function()
 	RedrawRows()
 	RedrawChrome()
 end
-ns.Redraw = function() Redraw() end
 
 local function Layout()
 	local h = ui.list:GetHeight()
@@ -3285,7 +3270,6 @@ local function RecipesChanged()
 	coalesce.recipes = true
 	C_Timer.After(0, coalesce.FlushRecipes)
 end
-ns.RecipesChanged = RecipesChanged
 
 -- A pet or mount learned (or released): the pets and mounts are asked again.
 function coalesce.FlushPets()
