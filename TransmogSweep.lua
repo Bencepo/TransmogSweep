@@ -2417,7 +2417,7 @@ end
 -- round buttons), the search and filters in two rows under it.
 function ns.ModernLook()
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
-	if not (UI and UI.RoundButton and UI.SkinAHTabs and UI.OnLook) then return end
+	if not (UI and UI.RoundButton and UI.SkinAHTabs and UI.HeaderShade) then return end
 	ui.T = { bg = C.bg, panel = C.panel, line = C.line, well = C.well, text = C.text, muted = C.muted, accent = C.accent }
 	ui.art = UI:Art("TransmogSweep")
 	ui:ClearAllPoints()
@@ -2434,18 +2434,21 @@ function ns.ModernLook()
 	head:SetHeight(HEAD - 1)
 	local shade = head:CreateTexture(nil, "BACKGROUND")
 	shade:SetAllPoints()
-	-- with a background colour of the player's own the header bar takes the header colour (kept
-	-- dark on a bright colour), so the name and the icons stay readable; repainted at once
-	UI:OnLook(shade, function()
-		local own = C.head and type(C.look) == "table" and C.look.bg
-		local c = own and C.head or C.panel
-		shade:SetColorTexture(c[1], c[2], c[3], own and 0.97 or 0.6)
-	end)
 	local hl = head:CreateTexture(nil, "ARTWORK")
 	hl:SetColorTexture(C.line[1], C.line[2], C.line[3], 1)
 	hl:SetHeight(1)
 	hl:SetPoint("BOTTOMLEFT")
 	hl:SetPoint("BOTTOMRIGHT")
+	-- with a background colour of the player's own the header is near black behind the name and the
+	-- buttons and fades into that colour below, without a line (UI:HeaderShade); without one the
+	-- panel shade as before. Repainted at once when the look changes.
+	local function own() return type(C.look) == "table" and type(C.look.bg) == "table" end
+	UI:OnLook(shade, function()
+		hl:SetShown(not own())
+		shade:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], own() and 0 or 0.6)
+	end)
+	UI:HeaderShade(ui, C, { dark = HEAD - 1, soft = 40, inset = 1, sublevel = 1,
+		alpha = function() return own() and 0.97 or 0 end })
 	-- logo and name in the middle
 	local name = head:CreateFontString(nil, "OVERLAY")
 	UI:TitleFont(name, "TransmogSweep", 20, "GameFontNormalLarge")
