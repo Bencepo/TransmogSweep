@@ -37,6 +37,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 - Shared toolkit updated to BencepoUI 27 (Edit Mode helper and snapping; the dark header gradient on a bright window background now lies above the background, which this window already did); no visible change here.
 - Auction house tabs (menu look): the text of the selected tab now sits in the middle like on the other tabs; before, the game moved it down (BencepoUI 28).
 - Auction house window: drag it by TransmogSweep's header, or by the game's title bar, to move the whole auction house; it opens at that spot next time and snaps with Edit Mode's Snap on. Right-click the header puts it back at the game's place. VendorFloor uses the same spot (BencepoUI 28).
+- Shared toolkit updated to BencepoUI 29 (choices as dropdown rows in the Edit Mode panel, for SwingCast's strip presets later); no visible change here.
 - Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change.
 
 ### Fixes
