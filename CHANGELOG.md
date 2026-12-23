@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Random suffix items ("of the Bear"): the tooltip in the list shows the item with its suffix, with the same collection line TransmogSweep reads. The diagnosis (Alt+click) reads that tooltip too.
 - Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
 - Fix: after hovering the Gallery, the first row of the List view no longer stays highlighted.
 - Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).

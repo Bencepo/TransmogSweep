@@ -337,9 +337,10 @@ local function LineIsRed(c)
 end
 
 -- The lines of an item's tooltip with their colour: { text, red }. Used by Diagnose.
+-- itemID: an item ID, or an item link (random suffix items)
 local function ScanTipLines(itemID)
 	local lines = {}
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
+	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
 	if getByID then
 		local ok, data = pcall(getByID, itemID)
 		local raw = ok and data and data.lines
@@ -2050,7 +2051,8 @@ local function Diagnose(e)
 	add("global OTHER=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN")))
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))
 	add("tooltip lines:")
-	for _, line in ipairs(TipLines(e.id)) do add("  %s", line:gsub("|", "||")) end
+	if e.suffixLink then add("suffix link: %s", e.suffixLink) end
+	for _, line in ipairs(TipLines(e.suffixLink or e.id)) do add("  %s", line:gsub("|", "||")) end
 	add("purchase log:")
 	for _, line in ipairs(log) do add("  %s", line) end
 	ns.ShowDiag(tconcat(out, "\n"))
@@ -2829,8 +2831,9 @@ local function BuildUI()
 			local e = self.e
 			if not e then return end
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			if e.link then
-				GameTooltip:SetHyperlink(e.link)
+			-- random suffix items with their suffix: the plain item can lack the collection line
+			if e.suffixLink or e.link then
+				GameTooltip:SetHyperlink(e.suffixLink or e.link)
 			else
 				GameTooltip:SetItemByID(e.id)
 			end
