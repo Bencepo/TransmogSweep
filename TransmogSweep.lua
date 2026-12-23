@@ -3260,7 +3260,8 @@ do
 		local category, layout = Settings.RegisterVerticalLayoutCategory("TransmogSweep")
 		if layout and CreateSettingsButtonInitializer then
 			layout:AddInitializer(CreateSettingsButtonInitializer(L["TransmogSweep has its own settings window"], L["Open"], function()
-				if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
+				-- the game's options stay open under it: HideUIPanel from addon code taints the game's
+				-- panels (as closing the auction house did, BencepoUI minor 14)
 				EnsureSettings():Show()
 			end, L["The window can be dragged anywhere and stays open while you play."], true))
 		end
