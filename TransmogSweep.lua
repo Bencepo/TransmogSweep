@@ -1046,6 +1046,98 @@ local function Changed()
 end
 
 ---------------------------------------------------------------------------
+-- Sets: transmog sets, how much of each is collected and what completing it costs
+---------------------------------------------------------------------------
+
+-- One local for the main chunk. Data only: the sets the game knows (C_TransmogSets), each
+-- piece's look, whether it is collected, and the cheapest item with that look in the last
+-- appearance scan. nil from Sets.List(): this client has no transmog sets.
+local Sets = { pieces = {}, offers = {}, summaries = {} }
+
+-- All sets of the game, read once per session.
+function Sets.List()
+	if Sets.all ~= nil then return Sets.all or nil end
+	local TS = C_TransmogSets
+	local ok, all = false, nil
+	if TS and TS.GetAllSets then ok, all = pcall(TS.GetAllSets) end
+	Sets.all = (ok and type(all) == "table" and all[1]) and all or false
+	return Sets.all or nil
+end
+
+-- The pieces of a set: { source, visual } per primary appearance. The game names the field
+-- appearanceID, but it holds a source ID; the look comes from that source.
+function Sets.Pieces(setID)
+	local p = Sets.pieces[setID]
+	if p then return p end
+	local ok, list = pcall(C_TransmogSets.GetSetPrimaryAppearances, setID)
+	if not ok or type(list) ~= "table" then return nil end
+	p = {}
+	for _, a in ipairs(list) do
+		local source = a.appearanceID
+		local okI, info = pcall(TC.GetSourceInfo, source)
+		local visual = okI and type(info) == "table" and info.visualID or nil
+		p[#p + 1] = { source = source, visual = visual, itemID = okI and type(info) == "table" and info.itemID or nil }
+	end
+	Sets.pieces[setID] = p
+	return p
+end
+
+-- Is the set for this character's class? classMask 0: any class.
+function Sets.ForMyClass(set)
+	local mask = set.classMask or 0
+	if mask == 0 then return true end
+	local classID = select(3, UnitClass("player"))
+	if not classID or not bit then return true end
+	return bit.band(mask, bit.lshift(1, classID - 1)) ~= 0
+end
+
+-- The cheapest item per look in the last appearance scan, whatever list is shown now.
+function Sets.Offers()
+	local offers = Sets.offers
+	wipe(offers)
+	local mogItems = mode == "mog" and items or store.mog.items
+	for _, e in pairs(mogItems or {}) do
+		if e.visual and not e.pending then
+			local o = offers[e.visual]
+			if not o or viewScratch.Better(e, o) then offers[e.visual] = e end
+		end
+	end
+	return offers
+end
+
+-- A piece is collected when its look is known through any item (as the game's set list counts).
+function Sets.PieceKnown(piece)
+	if SourceKnown(piece.source) then return true end
+	if not piece.visual then return false end
+	return VisualKnown({ source = piece.source, visual = piece.visual })
+end
+
+-- One set: pieces in all, collected, the missing ones (each with its auction house offer or
+-- nil), how many of those are on the auction house and what they cost together.
+-- Call Sets.Offers() first; the summary table is reused per set ID.
+function Sets.Summary(set)
+	local pieces = Sets.Pieces(set.setID)
+	if not pieces or not pieces[1] then return nil end
+	local s = Sets.summaries[set.setID]
+	if not s then
+		s = { set = set, missing = {} }
+		Sets.summaries[set.setID] = s
+	end
+	wipe(s.missing)
+	s.total, s.have, s.onAH, s.cost = #pieces, 0, 0, 0
+	for _, piece in ipairs(pieces) do
+		if Sets.PieceKnown(piece) then
+			s.have = s.have + 1
+		else
+			local offer = piece.visual and Sets.offers[piece.visual] or nil
+			s.missing[#s.missing + 1] = { piece = piece, offer = offer }
+			if offer then s.onAH, s.cost = s.onAH + 1, s.cost + offer.price end
+		end
+	end
+	return s
+end
+
+---------------------------------------------------------------------------
 -- Scan: one browse search for weapons and armor, grouped by item
 ---------------------------------------------------------------------------
 
