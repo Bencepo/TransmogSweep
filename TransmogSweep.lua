@@ -2782,6 +2782,7 @@ local function BuildUI()
 		hl:SetAllPoints()
 		hl:SetColorTexture(1, 1, 1, 0.05)
 		hl:Hide()
+		row.hl = hl
 		row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 		row.sel:SetAllPoints()
 		row.sel:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.18)
@@ -2802,8 +2803,9 @@ local function BuildUI()
 			if c[1] ~= "price" then fs:SetTextColor(unpack(C.muted)) end
 			row[c[1]] = fs
 		end
+		-- also the gallery tiles' OnEnter: they have no hl
 		row:SetScript("OnEnter", function(self)
-			hl:Show()
+			if self.hl then self.hl:Show() end
 			local e = self.e
 			if not e then return end
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -2837,8 +2839,8 @@ local function BuildUI()
 			GameTooltip:AddLine(L["Click: check price  ·  Ctrl+click: preview  ·  Alt+click: diagnosis  ·  Right-click: more"], 0.55, 0.59, 0.65)
 			GameTooltip:Show()
 		end)
-		row:SetScript("OnLeave", function()
-			hl:Hide()
+		row:SetScript("OnLeave", function(self)
+			self.hl:Hide()
 			GameTooltip:Hide()
 		end)
 		row:SetScript("OnClick", function(self, button)
