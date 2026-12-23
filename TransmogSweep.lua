@@ -1370,21 +1370,21 @@ local function ScanTick(now)
 			dirty = true
 			if not buy.state then Redraw() end
 		end
-		if scan.vi >= #list and pets then
+		if scan.vi < #list then return end
+		if pets then
 			for k, e in pairs(scan.items) do
 				if e.ps then scan.items[k] = nil end
 			end
-			FinishScan()
-		elseif scan.vi >= #list and recipes then
+		elseif recipes then
+			-- the recipes found known join the character's cache; known ones leave the list
 			local knownCache = RecipeKnownCache()
 			for _, e in ipairs(list) do
 				if e.rs and e.rs.known then knownCache[e.id] = true end
 			end
 			for k, e in pairs(scan.items) do
-				if knownCache[e.id] or (e.rs and e.rs.known) then scan.items[k] = nil end
+				if knownCache[e.id] then scan.items[k] = nil end
 			end
-			FinishScan()
-		elseif scan.vi >= #list then
+		else
 			-- no tooltip says "not collected" at all: the client shows no transmog lines
 			-- (e.g. transmog switched off for this character). Then the collection API decides.
 			local said = 0
@@ -1405,8 +1405,8 @@ local function ScanTick(now)
 					if e.tip == "known" then scan.items[k] = nil end
 				end
 			end
-			FinishScan()
 		end
+		FinishScan()
 	end
 end
 
