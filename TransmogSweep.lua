@@ -2434,6 +2434,7 @@ function ns.ModernLook()
 	-- auction house from addon code taints the game's panels
 	local gear = UI:RoundButton(ui, "gear", 28, L["Settings"], nil, function() ns.ToggleSettings() end)
 	gear:SetPoint("RIGHT", head, "RIGHT", -48, 0)
+	gear:SetFrameLevel(head:GetFrameLevel() + 5) -- above the header, which takes the mouse for dragging
 	ui.gear:Hide()
 	-- a row of controls centred in the window
 	local function row(y)
