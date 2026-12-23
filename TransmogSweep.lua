@@ -3477,7 +3477,9 @@ function handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED(added)
 end
 
 function handlers.AUCTION_HOUSE_BROWSE_FAILURE()
-	if scan.active then FinishScan(true) end
+	-- only while our own browse query waits: once the list is shown and being checked, another
+	-- addon's failed browse must not drop it (rows still being checked would stay hidden)
+	if scan.active and scan.phase == "wait" then FinishScan(true) end
 end
 
 function handlers.AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED()

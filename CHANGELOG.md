@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
 - Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).
 - The logo in the game (header of the windows) is round now, without the dark square corners, so it fits every background colour.
 - Shared settings window (BencepoUI 20): simpler and faster code, no visible change.
