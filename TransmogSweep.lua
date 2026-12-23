@@ -1036,6 +1036,19 @@ end
 
 local viewScratch = { best = {}, same = {} }
 
+-- The item a look is shown with (Unique appearances): with a net cost limit the one that costs
+-- least after selling it to a vendor, else the cheapest. Ties go by price, name and source, the
+-- list's own tie order, so the same item stays the look's row however the scan is stored.
+function viewScratch.Better(e, b, maxNet)
+	if maxNet then
+		local x, y = NetCost(e), NetCost(b)
+		if x ~= y then return x < y end
+	end
+	if e.price ~= b.price then return e.price < b.price end
+	if (e.name or "") ~= (b.name or "") then return (e.name or "") < (b.name or "") end
+	return e.source < b.source
+end
+
 local function BuildView()
 	wipe(view)
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
@@ -1078,8 +1091,7 @@ local function BuildView()
 						and ColorFits(e) then
 						sameLook[hk] = (sameLook[hk] or 0) + 1
 						-- with a net cost limit the item that costs least after vending it, else the cheapest
-						local b = best[hk]
-						if not b or (maxNet and NetCost(e) < NetCost(b)) or (not maxNet and e.price < b.price) then best[hk] = e end
+						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
 					end
 				elseif SourceMissing(e)
 					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
