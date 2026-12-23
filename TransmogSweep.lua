@@ -75,9 +75,24 @@ local events
 local known = { src = {}, vis = {} } -- collected status, cleared when the collection changes
 local statusText = ""
 local mode = "mog"      -- the list shown: "mog" appearances, "recipe" recipes
--- per list: its last scan, and saveKey, where the saved variables keep it
-local store = { mog = { items = {}, listed = 0, saveKey = "last" }, recipe = { items = {}, listed = 0, saveKey = "lastRecipe" },
-	pet = { items = {}, listed = 0, saveKey = "lastPet" } }
+-- per list: its last scan, saveKey, where the saved variables keep it, and its texts
+local store = {
+	mog = { items = {}, listed = 0, saveKey = "last",
+		scanning = L["Scanning weapons and armor …"],
+		done = L["Scan done: %d uncollected appearances among %d items of gear."],
+		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."],
+		info = L["%d appearances listed · %d items of gear in the scan · scanned %s"] },
+	recipe = { items = {}, listed = 0, saveKey = "lastRecipe",
+		scanning = L["Scanning recipes …"],
+		done = L["Scan done: %d recipes to learn among %d recipes listed."],
+		noScan = L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."],
+		info = L["%d recipes listed · %d recipes in the scan · scanned %s"] },
+	pet = { items = {}, listed = 0, saveKey = "lastPet",
+		scanning = L["Scanning pets, mounts and toys …"],
+		done = L["Scan done: %d collectibles to get among %d listed."],
+		noScan = L["No scan yet. Click Scan: it reads pets, mounts and toys only and takes a few seconds."],
+		info = L["%d collectibles listed · %d items in the scan · scanned %s"] },
+}
 local ERR_DB_ERROR = Global("ERR_AUCTION_DATABASE_ERROR")
 
 local function SyncTicker()
@@ -1216,13 +1231,7 @@ local function FinishScan(failed)
 		Redraw()
 	else
 		Changed()
-		if mode == "recipe" then
-			SetStatus(L["Scan done: %d recipes to learn among %d recipes listed."]:format(#view, listed))
-		elseif mode == "pet" then
-			SetStatus(L["Scan done: %d collectibles to get among %d listed."]:format(#view, listed))
-		else
-			SetStatus(L["Scan done: %d uncollected appearances among %d items of gear."]:format(#view, listed))
-		end
+		SetStatus(store[mode].done:format(#view, listed))
 	end
 end
 
@@ -1241,8 +1250,7 @@ local function StartScan()
 	wipe(scan)
 	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
-	SetStatus(mode == "recipe" and L["Scanning recipes …"] or mode == "pet" and L["Scanning pets, mounts and toys …"]
-		or L["Scanning weapons and armor …"])
+	SetStatus(store[mode].scanning)
 	SyncTicker()
 	Redraw()
 end
@@ -2214,13 +2222,9 @@ local function RedrawChrome()
 	local recipes = mode == "recipe"
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
-		ui.info:SetText(recipes and L["No scan yet. Click Scan: it reads the recipes of your professions only and takes a few seconds."]
-			or pets and L["No scan yet. Click Scan: it reads pets, mounts and toys only and takes a few seconds."]
-			or L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."])
+		ui.info:SetText(store[mode].noScan)
 	elseif dataAt then
-		ui.info:SetText((recipes and L["%d recipes listed · %d recipes in the scan · scanned %s"]
-			or pets and L["%d collectibles listed · %d items in the scan · scanned %s"]
-			or L["%d appearances listed · %d items of gear in the scan · scanned %s"]):format(#view, listed, Ago(dataAt)))
+		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
