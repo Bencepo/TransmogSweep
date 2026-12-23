@@ -485,13 +485,19 @@ do
 	end
 end
 
-local KNOWN_TEXT = Global("ITEM_SPELL_KNOWN") or "Already known"
-local SKILL_PATTERN
-do
-	local fmt = Global("ITEM_MIN_SKILL") or "Requires %s (%d)"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	SKILL_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$"
+-- A pattern for a whole line made from one of the game's format strings ("Requires %s (%d)"):
+-- positions ("%1$s") dropped, magic characters escaped, %s and %d replaced by s and d (gsub
+-- replacements, so "%%d+" for "%d+"). nil when the game has no such string.
+local function LinePattern(fmt, s, d)
+	if not fmt then return nil end
+	fmt = fmt:gsub("%%%d%$", "%%"):gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+	if s then fmt = fmt:gsub("%%s", s) end
+	if d then fmt = fmt:gsub("%%d", d) end
+	return "^" .. fmt .. "$"
 end
+
+local KNOWN_TEXT = Global("ITEM_SPELL_KNOWN") or "Already known"
+local SKILL_PATTERN = LinePattern(Global("ITEM_MIN_SKILL") or "Requires %s (%d)", "(.+)", "(%%d+)")
 
 -- "Requires " in the client's language, for lines the full pattern misses
 local SKILL_PREFIX = ((Global("ITEM_MIN_SKILL") or "Requires %s (%d)"):match("^(.-)%%") or "Requires ")
@@ -503,18 +509,9 @@ local SKILL_PREFIX = ((Global("ITEM_MIN_SKILL") or "Requires %s (%d)"):match("^(
 -- recipe's own; specialisation and reputation lines count when red.
 local REQ_PATTERNS = {}
 for _, name in ipairs({ "ITEM_REQ_SKILL", "ITEM_REQ_REPUTATION" }) do
-	local fmt = Global(name)
-	if fmt then
-		fmt = fmt:gsub("%%%d%$", "%%")
-		REQ_PATTERNS[#REQ_PATTERNS + 1] = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", ".+") .. "$"
-	end
+	REQ_PATTERNS[#REQ_PATTERNS + 1] = LinePattern(Global(name), ".+")
 end
-local LEVEL_PATTERN
-do
-	local fmt = Global("ITEM_MIN_LEVEL") or "Requires Level %d"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	LEVEL_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
-end
+local LEVEL_PATTERN = LinePattern(Global("ITEM_MIN_LEVEL") or "Requires Level %d", nil, "%%d+")
 
 local function ParseRecipeLine(rawText, red, lineIdx, st)
 	local text = rawText
@@ -620,11 +617,7 @@ function Pet.KindOf(itemID, classID, subID)
 	if toy == nil then return false end
 	return toy and "toy" or nil
 end
-do
-	local fmt = Global("ITEM_PET_KNOWN") or "Collected (%d/%d)"
-	fmt = fmt:gsub("%%%d%$", "%%")
-	Pet.KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
-end
+Pet.KNOWN_PATTERN = LinePattern(Global("ITEM_PET_KNOWN") or "Collected (%d/%d)", nil, "%%d+")
 
 -- What the pet and mount journals say about an entry: true collected, false not, nil no answer.
 -- Caged battle pets (e.species) are asked by species: their item is the same cage for all.
@@ -1625,7 +1618,7 @@ end
 ns.PurchaseFailed = PurchaseFailed
 
 -- In case the client sends no purchase event: the "You won an auction for ..." line.
-local WON_PATTERN = ERR_AUCTION_WON_S and ("^" .. ERR_AUCTION_WON_S:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
+local WON_PATTERN = LinePattern(ERR_AUCTION_WON_S, "(.+)")
 local function WonMessage(msg)
 	if buy.state ~= "buying" or not WON_PATTERN or type(msg) ~= "string" then return end
 	if issecretvalue and issecretvalue(msg) then return end
@@ -3475,7 +3468,7 @@ function handlers.UI_ERROR_MESSAGE(msgType, msg)
 	PurchaseFailed(msg)
 end
 
-local LEARN_PATTERN = ERR_LEARN_RECIPE_S and ("^" .. ERR_LEARN_RECIPE_S:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", ".+") .. "$")
+local LEARN_PATTERN = LinePattern(ERR_LEARN_RECIPE_S, ".+")
 function handlers.CHAT_MSG_SYSTEM(msg)
 	if issecretvalue and issecretvalue(msg) then return end
 	if LEARN_PATTERN and type(msg) == "string" and msg:find(LEARN_PATTERN) then C_Timer.After(0.5, RecipesChanged) end
