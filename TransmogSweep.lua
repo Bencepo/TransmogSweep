@@ -693,8 +693,17 @@ do
 	Pet.KNOWN_PATTERN = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "%%d+") .. "$"
 end
 
--- What the pet and mount journals say: true collected, false not, nil no answer.
-function Pet.Journal(itemID, kind)
+-- What the pet and mount journals say about an entry: true collected, false not, nil no answer.
+-- Caged battle pets (e.species) are asked by species: their item is the same cage for all.
+function Pet.Journal(e)
+	local itemID, kind = e.id, e.petKind
+	if e.species then
+		if C_PetJournal and C_PetJournal.GetNumCollectedInfo then
+			local ok, num = pcall(C_PetJournal.GetNumCollectedInfo, e.species)
+			if ok and num then return num > 0 end
+		end
+		return nil
+	end
 	if kind == "pet" and C_PetJournal and C_PetJournal.GetPetInfoByItemID then
 		-- 13th return of GetPetInfoByItemID, shifted by pcall's ok (nil when the call fails)
 		local species = select(14, pcall(C_PetJournal.GetPetInfoByItemID, itemID))
@@ -724,8 +733,11 @@ end
 -- Collected or not: the tooltip ("Collected (1/1)", "Already known") or the journal.
 -- Known when either says so. nil: the tooltip is still loading.
 -- The journal is asked first: it is cheap and settles owned items without a tooltip.
-function Pet.Known(itemID, kind)
-	if Pet.Journal(itemID, kind) then return true end
+-- A caged pet's tooltip is the cage's, so for those only the journal counts (no answer: listed).
+function Pet.Known(e)
+	local journal = Pet.Journal(e)
+	if journal or e.species then return journal or false end
+	local itemID = e.id
 	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
 	local raw, tip
 	if getByID then
@@ -908,7 +920,7 @@ function asyncVerify.Tick()
 		local answered -- nil: nothing to ask; false: no answer yet (data still loading)
 		if isPet then
 			if e.ps == nil then
-				local ps = Pet.Known(e.id, e.petKind)
+				local ps = Pet.Known(e)
 				answered = ps ~= nil
 				if answered then
 					e.ps = ps
@@ -1155,7 +1167,7 @@ do
 end
 
 local function KeyString(key)
-	return (key.itemID or 0) .. ":" .. (key.itemLevel or 0) .. ":" .. (key.itemSuffix or 0)
+	return (key.itemID or 0) .. ":" .. (key.itemLevel or 0) .. ":" .. (key.itemSuffix or 0) .. ":" .. (key.battlePetSpeciesID or 0)
 end
 
 -- The appearance source and visual ID of an auction key: from the item, else from
@@ -1178,14 +1190,17 @@ local function SourceOf(key, info, suffixLink)
 	return nil, nil
 end
 
--- One recipe or collectible of the browse results: one row per item ID.
--- Returns false while its item data is still loading.
+-- One recipe or collectible of the browse results: one row per item ID, caged battle pets
+-- (all the same cage item) one row per species. Returns false while its item data is still loading.
 local function RecordPerItem(result)
 	local key, price = result.itemKey, result.minPrice
 	if not key or not key.itemID or not price or price <= 0 then return true end
 	local _, _, subName, _, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	local petKind
-	if scan.mode == "pet" then
+	local species = scan.mode == "pet" and (key.battlePetSpeciesID or 0) > 0 and key.battlePetSpeciesID or nil
+	if species then
+		petKind = "pet"
+	elseif scan.mode == "pet" then
 		petKind = Pet.KindOf(key.itemID, classID, subID)
 		if petKind == false then return false end -- tooltip still loading
 		if not petKind then return true end
@@ -1198,11 +1213,15 @@ local function RecordPerItem(result)
 	if not name or not link then return false end
 	local n = result.totalQuantity or 1
 	scan.listed = scan.listed + n
-	local id = (petKind and "p" or "r") .. key.itemID
+	local id = species and ("s" .. species) or ((petKind and "p" or "r") .. key.itemID)
 	local e = scan.items[id]
 	if not e then
-		local itemName = info.itemName or name
-		e = { kind = petKind and "pet" or "recipe", petKind = petKind, source = id, id = key.itemID, key = key, link = link,
+		local itemName = info.itemName
+		if not itemName and species and C_PetJournal and C_PetJournal.GetPetInfoBySpeciesID then
+			itemName = C_PetJournal.GetPetInfoBySpeciesID(species)
+		end
+		itemName = itemName or name
+		e = { kind = petKind and "pet" or "recipe", petKind = petKind, species = species, source = id, id = key.itemID, key = key, link = link,
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon, quality = q or info.quality, subName = petKind and subName or nil,
 			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
@@ -1429,7 +1448,7 @@ local function ScanTick(now)
 			scan.vi = scan.vi + 1
 			local e = list[scan.vi]
 			if pets then
-				e.ps, e.pending = Pet.Known(e.id, e.petKind), nil
+				e.ps, e.pending = Pet.Known(e), nil
 			elseif recipes then
 				e.rs, e.pending = RecipeState(e.id), nil
 			else
@@ -1504,7 +1523,8 @@ local function Check(e, pause, tried)
 	wipe(buy)
 	buy.e, buy.state, buy.t, buy.tried = e, "send", now, tried or {}
 	buy.notBefore = pause and (now + pause) or nil
-	buy.plain = keyStyle[e.id] == "plain" or not e.key
+	-- a caged pet never with the plain key: that is the cage of any species
+	buy.plain = not e.species and (keyStyle[e.id] == "plain" or not e.key)
 	buy.key = ItemKey(e, buy.plain)
 	SetStatus(L["Checking %s …"]:format(e.link or e.name or "?"))
 	SyncTicker()
@@ -1552,6 +1572,7 @@ local function ReadOffer()
 		if info and info.auctionID and buyout > 0 and (not best or buyout < best.buyoutAmount)
 			and not info.containsOwnerItem and not buy.tried[info.auctionID] then
 			local sameItem = info.itemKey and info.itemKey.itemID == e.id
+				and (not e.species or info.itemKey.battlePetSpeciesID == e.species)
 			if sameItem then
 				best = info
 			elseif not recipe then
@@ -1575,7 +1596,7 @@ local function ReadOffer()
 		-- move the row being bought away from the cursor
 		SetStatus(L["%s for %s. Click Buy."]:format(buy.link, Money(buy.price)))
 		SyncTicker()
-	elseif not buy.plain then
+	elseif not buy.plain and not e.species then
 		-- the key built from the item link found nothing: the plain item key may be the one in use
 		buy.plain, buy.key, buy.state, buy.t, buy.retried = true, ItemKey(e, true), "send", GetTime(), nil
 		return
@@ -2011,7 +2032,7 @@ local function Diagnose(e)
 	add("item %s  %s", tostring(e.id), tostring(e.name))
 	if e.kind == "pet" then
 		add("kind=%s class=%s sub=%s", tostring(e.petKind), tostring(e.class), tostring(e.sub))
-		add("state now=%s  journal=%s  listed state=%s", tostring(Pet.Known(e.id, e.petKind)), tostring(Pet.Journal(e.id, e.petKind)), tostring(e.ps))
+		add("state now=%s  journal=%s  listed state=%s  species=%s", tostring(Pet.Known(e)), tostring(Pet.Journal(e)), tostring(e.ps), tostring(e.species))
 		if C_PetJournal and C_PetJournal.GetPetInfoByItemID then add("GetPetInfoByItemID: %s", call(C_PetJournal.GetPetInfoByItemID, e.id)) end
 		if C_MountJournal and C_MountJournal.GetMountFromItem then add("GetMountFromItem: %s", call(C_MountJournal.GetMountFromItem, e.id)) end
 		add("pattern  KNOWN=%s  PET=%s", KNOWN_TEXT, Pet.KNOWN_PATTERN)
