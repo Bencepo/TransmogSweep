@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
 - Fix: after hovering the Gallery, the first row of the List view no longer stays highlighted.
 - Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
 - Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).

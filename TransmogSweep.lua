@@ -2141,11 +2141,27 @@ local function RowMenu(_, e)
 	rowMenu:Show()
 end
 
+-- The first entry shown, kept inside the list. In the gallery it is always the first tile of a
+-- row, so the tiles keep their columns while scrolling. how: "up" rounds up (to keep an entry in
+-- sight), "near" to the nearest row (scroll bar), else down. Returns the offset and its maximum.
+function ns.ClampOffset(o, how)
+	local step = db.gallery and ui and ui.galleryCols or 1
+	local maxOffset = max(#view - rowsShown, 0)
+	if step > 1 then maxOffset = math.ceil(maxOffset / step) * step end
+	if how == "up" then
+		o = math.ceil(o / step) * step
+	else
+		o = floor(o / step + (how == "near" and 0.5 or 0)) * step
+	end
+	return max(0, min(o, maxOffset)), maxOffset
+end
+
 local function UpdateScroll()
 	local sb = ui.scrollBar
-	local maxOffset = max(#view - rowsShown, 0)
-	offset = max(0, min(offset, maxOffset))
+	local maxOffset
+	offset, maxOffset = ns.ClampOffset(offset)
 	sb.updating = true
+	sb:SetValueStep(db.gallery and ui.galleryCols or 1)
 	sb:SetMinMaxValues(0, maxOffset)
 	sb:SetValue(offset)
 	sb.updating = false
@@ -2314,7 +2330,11 @@ Redraw = function()
 		scrollTo = false
 		for i, e in ipairs(view) do
 			if e == selected then
-				if i <= offset then offset = i - 1 elseif i > offset + rowsShown then offset = i - rowsShown end
+				if i <= offset then
+					offset = ns.ClampOffset(i - 1)
+				elseif i > offset + rowsShown then
+					offset = ns.ClampOffset(i - rowsShown, "up")
+				end
 				break
 			end
 		end
@@ -2862,9 +2882,8 @@ local function BuildUI()
 	end
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, delta)
-		local maxOffset = max(#view - rowsShown, 0)
 		local step = db.gallery and ui.galleryCols or 3
-		local nextOffset = max(0, min(offset - delta * step, maxOffset))
+		local nextOffset = ns.ClampOffset(offset - delta * step)
 		if nextOffset == offset then return end
 		offset = nextOffset
 		RedrawRows()
@@ -2886,8 +2905,7 @@ local function BuildUI()
 	sb:SetThumbTexture(thumb)
 	sb:SetScript("OnValueChanged", function(self, value)
 		if self.updating then return end
-		local maxOffset = max(#view - rowsShown, 0)
-		local nextOffset = max(0, min(floor(value + 0.5), maxOffset))
+		local nextOffset = ns.ClampOffset(value, "near")
 		if nextOffset == offset then return end
 		offset = nextOffset
 		RedrawRows()
