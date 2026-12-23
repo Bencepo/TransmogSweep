@@ -2398,6 +2398,9 @@ function ns.ModernLook()
 	head:SetPoint("TOPLEFT", 1, -1)
 	head:SetPoint("TOPRIGHT", -1, -1)
 	head:SetHeight(HEAD - 1)
+	-- the header moves the whole auction house (BencepoUI 28, one spot shared with other addons),
+	-- right-click puts it back
+	if UI.AHHandle then UI:AHHandle(head) end
 	local shade = head:CreateTexture(nil, "BACKGROUND")
 	shade:SetAllPoints()
 	local hl = head:CreateTexture(nil, "ARTWORK")
@@ -3358,6 +3361,9 @@ function handlers.ADDON_LOADED(name)
 		db.mode = "mog"
 	end
 	RegisterMinimap()
+	-- the whole auction house moves by its header; one spot shared with other Bencepo addons
+	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	if UI and UI.AHMovable then pcall(UI.AHMovable, UI, db, "ahPos") end
 	local ok, err = pcall(RegisterSettings)
 	if not ok then Print(err) end
 	if events then events:UnregisterEvent("ADDON_LOADED") end

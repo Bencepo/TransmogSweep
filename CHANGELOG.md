@@ -35,6 +35,8 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 - Window look (BencepoUI 25): with a background colour of your own the header is near black behind the logo, the name, the gear and the close button, and fades into your colour below, without a hard edge.
 - Auction house close button (BencepoUI 26): only the X, light grey and in the accent colour on hover, without the ring around it.
 - Shared toolkit updated to BencepoUI 27 (Edit Mode helper and snapping; the dark header gradient on a bright window background now lies above the background, which this window already did); no visible change here.
+- Auction house tabs (menu look): the text of the selected tab now sits in the middle like on the other tabs; before, the game moved it down (BencepoUI 28).
+- Auction house window: drag it by TransmogSweep's header, or by the game's title bar, to move the whole auction house; it opens at that spot next time and snaps with Edit Mode's Snap on. Right-click the header puts it back at the game's place. VendorFloor uses the same spot (BencepoUI 28).
 - Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change.
 
 ### Fixes
