@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload.
+- Random suffix items ("of the Bear"): the tooltip in the list shows the item with its suffix, with the same collection line TransmogSweep reads. The diagnosis (Alt+click) reads that tooltip too.
+- Gallery: scrolling moves whole rows of tiles, so an item keeps its column. At the end of the list the tiles no longer shift sideways, and the scroll bar steps by rows.
+- Fix: after hovering the Gallery, the first row of the List view no longer stays highlighted.
+- Fix: a failed auction house search of another addon no longer ends a TransmogSweep scan whose list is already shown (items still being checked could stay hidden until the auction house was reopened).
+- Options > AddOns > TransmogSweep > Open: the game's options stay open behind the TransmogSweep settings. Closing them from the addon tainted the game's panels (blocked actions afterwards).
 - The logo in the game (header of the windows) is round now, without the dark square corners, so it fits every background colour.
 - Shared settings window (BencepoUI 20): simpler and faster code, no visible change.
 - Shared settings window (BencepoUI 21): the colour boxes of the window look (background and accent colour) open a small colour picker in the addon's look, with 16 presets and a hex field, instead of the game's. The prompt to reload after a style or accent change is a small window in the same look.

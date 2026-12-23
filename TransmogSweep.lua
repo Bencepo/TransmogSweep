@@ -337,9 +337,10 @@ local function LineIsRed(c)
 end
 
 -- The lines of an item's tooltip with their colour: { text, red }. Used by Diagnose.
+-- itemID: an item ID, or an item link (random suffix items)
 local function ScanTipLines(itemID)
 	local lines = {}
-	local getByID = C_TooltipInfo and C_TooltipInfo.GetItemByID
+	local getByID = C_TooltipInfo and (type(itemID) == "string" and C_TooltipInfo.GetHyperlink or C_TooltipInfo.GetItemByID)
 	if getByID then
 		local ok, data = pcall(getByID, itemID)
 		local raw = ok and data and data.lines
@@ -1035,6 +1036,19 @@ end
 
 local viewScratch = { best = {}, same = {} }
 
+-- The item a look is shown with (Unique appearances): with a net cost limit the one that costs
+-- least after selling it to a vendor, else the cheapest. Ties go by price, name and source, the
+-- list's own tie order, so the same item stays the look's row however the scan is stored.
+function viewScratch.Better(e, b, maxNet)
+	if maxNet then
+		local x, y = NetCost(e), NetCost(b)
+		if x ~= y then return x < y end
+	end
+	if e.price ~= b.price then return e.price < b.price end
+	if (e.name or "") ~= (b.name or "") then return (e.name or "") < (b.name or "") end
+	return e.source < b.source
+end
+
 local function BuildView()
 	wipe(view)
 	local queue = (not scan.active and not asyncVerify.active) and asyncVerify.list or nil
@@ -1077,8 +1091,7 @@ local function BuildView()
 						and ColorFits(e) then
 						sameLook[hk] = (sameLook[hk] or 0) + 1
 						-- with a net cost limit the item that costs least after vending it, else the cheapest
-						local b = best[hk]
-						if not b or (maxNet and NetCost(e) < NetCost(b)) or (not maxNet and e.price < b.price) then best[hk] = e end
+						if not best[hk] or viewScratch.Better(e, best[hk], maxNet) then best[hk] = e end
 					end
 				elseif SourceMissing(e)
 					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
@@ -2050,7 +2063,8 @@ local function Diagnose(e)
 	add("global OTHER=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN")))
 	add("global KNOWN=%s", tostring(Global("TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN")))
 	add("tooltip lines:")
-	for _, line in ipairs(TipLines(e.id)) do add("  %s", line:gsub("|", "||")) end
+	if e.suffixLink then add("suffix link: %s", e.suffixLink) end
+	for _, line in ipairs(TipLines(e.suffixLink or e.id)) do add("  %s", line:gsub("|", "||")) end
 	add("purchase log:")
 	for _, line in ipairs(log) do add("  %s", line) end
 	ns.ShowDiag(tconcat(out, "\n"))
@@ -2141,11 +2155,27 @@ local function RowMenu(_, e)
 	rowMenu:Show()
 end
 
+-- The first entry shown, kept inside the list. In the gallery it is always the first tile of a
+-- row, so the tiles keep their columns while scrolling. how: "up" rounds up (to keep an entry in
+-- sight), "near" to the nearest row (scroll bar), else down. Returns the offset and its maximum.
+function ns.ClampOffset(o, how)
+	local step = db.gallery and ui and ui.galleryCols or 1
+	local maxOffset = max(#view - rowsShown, 0)
+	if step > 1 then maxOffset = math.ceil(maxOffset / step) * step end
+	if how == "up" then
+		o = math.ceil(o / step) * step
+	else
+		o = floor(o / step + (how == "near" and 0.5 or 0)) * step
+	end
+	return max(0, min(o, maxOffset)), maxOffset
+end
+
 local function UpdateScroll()
 	local sb = ui.scrollBar
-	local maxOffset = max(#view - rowsShown, 0)
-	offset = max(0, min(offset, maxOffset))
+	local maxOffset
+	offset, maxOffset = ns.ClampOffset(offset)
 	sb.updating = true
+	sb:SetValueStep(db.gallery and ui.galleryCols or 1)
 	sb:SetMinMaxValues(0, maxOffset)
 	sb:SetValue(offset)
 	sb.updating = false
@@ -2314,7 +2344,11 @@ Redraw = function()
 		scrollTo = false
 		for i, e in ipairs(view) do
 			if e == selected then
-				if i <= offset then offset = i - 1 elseif i > offset + rowsShown then offset = i - rowsShown end
+				if i <= offset then
+					offset = ns.ClampOffset(i - 1)
+				elseif i > offset + rowsShown then
+					offset = ns.ClampOffset(i - rowsShown, "up")
+				end
 				break
 			end
 		end
@@ -2785,6 +2819,7 @@ local function BuildUI()
 		hl:SetAllPoints()
 		hl:SetColorTexture(1, 1, 1, 0.05)
 		hl:Hide()
+		row.hl = hl
 		row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 		row.sel:SetAllPoints()
 		row.sel:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.18)
@@ -2805,13 +2840,15 @@ local function BuildUI()
 			if c[1] ~= "price" then fs:SetTextColor(unpack(C.muted)) end
 			row[c[1]] = fs
 		end
+		-- also the gallery tiles' OnEnter: they have no hl
 		row:SetScript("OnEnter", function(self)
-			hl:Show()
+			if self.hl then self.hl:Show() end
 			local e = self.e
 			if not e then return end
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			if e.link then
-				GameTooltip:SetHyperlink(e.link)
+			-- random suffix items with their suffix: the plain item can lack the collection line
+			if e.suffixLink or e.link then
+				GameTooltip:SetHyperlink(e.suffixLink or e.link)
 			else
 				GameTooltip:SetItemByID(e.id)
 			end
@@ -2840,8 +2877,8 @@ local function BuildUI()
 			GameTooltip:AddLine(L["Click: check price  ·  Ctrl+click: preview  ·  Alt+click: diagnosis  ·  Right-click: more"], 0.55, 0.59, 0.65)
 			GameTooltip:Show()
 		end)
-		row:SetScript("OnLeave", function()
-			hl:Hide()
+		row:SetScript("OnLeave", function(self)
+			self.hl:Hide()
 			GameTooltip:Hide()
 		end)
 		row:SetScript("OnClick", function(self, button)
@@ -2863,9 +2900,8 @@ local function BuildUI()
 	end
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, delta)
-		local maxOffset = max(#view - rowsShown, 0)
 		local step = db.gallery and ui.galleryCols or 3
-		local nextOffset = max(0, min(offset - delta * step, maxOffset))
+		local nextOffset = ns.ClampOffset(offset - delta * step)
 		if nextOffset == offset then return end
 		offset = nextOffset
 		RedrawRows()
@@ -2887,8 +2923,7 @@ local function BuildUI()
 	sb:SetThumbTexture(thumb)
 	sb:SetScript("OnValueChanged", function(self, value)
 		if self.updating then return end
-		local maxOffset = max(#view - rowsShown, 0)
-		local nextOffset = max(0, min(floor(value + 0.5), maxOffset))
+		local nextOffset = ns.ClampOffset(value, "near")
 		if nextOffset == offset then return end
 		offset = nextOffset
 		RedrawRows()
@@ -3263,7 +3298,8 @@ do
 		local category, layout = Settings.RegisterVerticalLayoutCategory("TransmogSweep")
 		if layout and CreateSettingsButtonInitializer then
 			layout:AddInitializer(CreateSettingsButtonInitializer(L["TransmogSweep has its own settings window"], L["Open"], function()
-				if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
+				-- the game's options stay open under it: HideUIPanel from addon code taints the game's
+				-- panels (as closing the auction house did, BencepoUI minor 14)
 				EnsureSettings():Show()
 			end, L["The window can be dragged anywhere and stays open while you play."], true))
 		end
@@ -3479,7 +3515,9 @@ function handlers.AUCTION_HOUSE_BROWSE_RESULTS_ADDED(added)
 end
 
 function handlers.AUCTION_HOUSE_BROWSE_FAILURE()
-	if scan.active then FinishScan(true) end
+	-- only while our own browse query waits: once the list is shown and being checked, another
+	-- addon's failed browse must not drop it (rows still being checked would stay hidden)
+	if scan.active and scan.phase == "wait" then FinishScan(true) end
 end
 
 function handlers.AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED()
