@@ -20,6 +20,7 @@
     "GetSkillLineInfo",
     "issecretvalue",
     "ITEM_QUALITY_COLORS",
+    "ITEM_SET_NAME",
     "PanelTemplates_TabResize",
     "RETRIEVING_ITEM_INFO",
     "Settings",

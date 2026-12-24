@@ -1662,6 +1662,7 @@ function Sets.Step()
 		ld.failed = #ld.retry
 		if ld.state ~= "none" then
 			ld.state = "done"
+			Sets.Trace("whole read done")
 			-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct)
 			db.setsReadAt = time()
 		end
@@ -4349,7 +4350,7 @@ function Sets.Complete(set)
 	local pieces = Sets.Pieces(set.setID)
 	if not pieces or not pieces[2] then return false end
 	for _, p in ipairs(pieces) do
-		if not Sets.PieceKnown(p) then return false end
+		if not (Sets.PieceKnown(p) or Sets.PieceLearned(p)) then return false end
 	end
 	return true, #pieces
 end
@@ -4402,9 +4403,10 @@ function Sets.Learn(source, visual)
 	Sets.learned[source] = true
 	if visual then Sets.learned["v" .. visual] = true end
 	Sets.fresh[source] = visual or false
+	Sets.Trace("SOURCE_ADDED %s (look %s)", tostring(source), tostring(visual))
 	if Sets.learnTimer then return end
 	Sets.learnTimer = true
-	C_Timer.After(1, Sets.Learned)
+	C_Timer.After(0.3, Sets.Learned)
 end
 
 -- Checks the sets of the looks learned since the last check. The first time in a session it
@@ -4412,7 +4414,10 @@ end
 function Sets.Learned()
 	Sets.learnTimer = nil
 	if not db or not next(Sets.fresh) then return end
+	Sets.Trace("Learned: list %s%s, whole read before: %s", tostring(Sets.load.state),
+		Sets.Loading() and " (reading)" or "", db.setsReadAt and "yes" or "no")
 	if InCombatLockdown() then
+		Sets.Trace("Learned: in combat, waits")
 		Sets.WaitCombat()
 		return
 	end
@@ -4460,6 +4465,55 @@ function Sets.Learned()
 	wipe(Sets.direct)
 end
 
+-- A piece (or one of its alts) whose look was learned this session (TRANSMOG_COLLECTION_SOURCE_ADDED).
+function Sets.PieceLearned(p)
+	local learned = Sets.learned
+	if learned[p.source] or (p.visual and learned["v" .. p.visual]) then return true end
+	for _, a in ipairs(p.alts or Sets.none) do
+		if learned[a.source] or (a.visual and learned["v" .. a.visual]) then return true end
+	end
+	return false
+end
+
+-- Does the cache hold every piece of item set sid? The item's tooltip lists the set as
+-- "Name (x/N)" with the N piece names below; each must be a cached item of that set.
+-- nil: the tooltip has not loaded yet.
+function Sets.Covered(itemID, sid)
+	local fmt = ITEM_SET_NAME
+	if type(fmt) ~= "string" then return false end
+	if not Sets.setPat then
+		Sets.setPat = "^" .. fmt:gsub("[%(%)%.%[%]%*%+%-%?%^%$]", "%%%0"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$"
+	end
+	local names, total = {}, nil
+	local _, lines = TipScan(itemID, function(text)
+		if total then
+			names[#names + 1] = text:match("^%s*(.-)%s*$")
+			if #names >= total then return true end
+		else
+			local _, _, n = text:match(Sets.setPat)
+			if n then total = tonumber(n) end
+		end
+	end)
+	-- one line: "Retrieving item information"
+	if not lines or lines <= 1 then return nil end
+	if not total or #names < total then return false end
+	local have = {}
+	for _, v in pairs(Sets.info) do
+		if v[1] == sid then have[v[2]] = true end
+	end
+	for _, n in ipairs(names) do
+		if not have[n] then return false end
+	end
+	return true
+end
+
+-- /tsw debug sets: times of the set complete path in chat (off after a reload).
+function Sets.Trace(fmt, ...)
+	if not Sets.dbg then return end
+	local ok, text = pcall(format, fmt, ...)
+	Print(("|cff999999%.2f|r sets: %s"):format(GetTime(), ok and text or fmt))
+end
+
 -- An item as a set piece (as Sets.AddItem files it): from the list when it has it, else read here.
 function Sets.Entry(id)
 	local it = Sets.coll[id]
@@ -4482,12 +4536,23 @@ end
 -- One set built here: complete and not toasted before -> marked and toasted (once per set, the same
 -- key as in Sets.Group, so the list's later check finds it done).
 function Sets.Judge(id, list, perLook, itemID, name)
-	if db.setsDone[id] then return end
-	local pieces = Sets.Slot(list, perLook)
-	if not pieces[2] then return end
-	for _, p in ipairs(pieces) do
-		if not Sets.PieceKnown(p) then return end
+	if db.setsDone[id] then
+		Sets.Trace("Judge %s: toasted before", id)
+		return
 	end
+	local pieces = Sets.Slot(list, perLook)
+	if not pieces[2] then
+		Sets.Trace("Judge %s: fewer than two pieces", id)
+		return
+	end
+	for i, p in ipairs(pieces) do
+		-- a look learned this session counts even while the collection API still says no
+		if not (Sets.PieceKnown(p) or Sets.PieceLearned(p)) then
+			Sets.Trace("Judge %s: piece %d/%d (item %s) missing", id, i, #pieces, tostring(p.itemID))
+			return
+		end
+	end
+	Sets.Trace("Judge %s: complete, %d pieces", id, #pieces)
 	local set = Sets.made[id] or { setID = id, classMask = 0 }
 	Sets.made[id] = set
 	if perLook then set.game, set.label = true, L["game set"] end
@@ -4503,23 +4568,40 @@ end
 -- (db.setItems; db.setsReadAt marks that one finished). Without such a read the list decides.
 -- false: the item's name is not loaded yet (asked again).
 function Sets.Direct(source)
-	if not db.setsReadAt then return true end
 	Sets.ReadCache()
 	local okI, si = pcall(TC.GetSourceInfo, source)
 	local itemID = okI and type(si) == "table" and si.itemID
 	local me = itemID and Sets.Entry(itemID)
-	if not me then return true end
+	if not me then
+		Sets.Trace("Direct %s: no armour piece for the sets", tostring(source))
+		return true
+	end
 	local info = Sets.info[itemID]
 	if not info then
-		if not Sets.ReadItem(itemID) then return false end
+		if not Sets.ReadItem(itemID) then
+			Sets.Trace("Direct %s: item %d name still loading", tostring(source), itemID)
+			return false
+		end
 		info = Sets.info[itemID]
 	end
 	if info[1] > 0 then
 		local sid, g = info[1], {}
+		-- the cache must hold every piece of the set: from a whole read, or each name the item's
+		-- tooltip lists for the set; otherwise the list decides (no complete from a partial cache)
+		local covered = db.setsReadAt and true or Sets.Covered(itemID, sid)
+		if covered == nil then
+			Sets.Trace("Direct %s: item %d tooltip still loading", tostring(source), itemID)
+			return false
+		end
+		if not covered then
+			Sets.Trace("Direct %s: item set %d not fully cached, the list decides", tostring(source), sid)
+			return true
+		end
 		for id, v in pairs(Sets.info) do
 			local e = v[1] == sid and Sets.Entry(id)
 			if e then g[#g + 1] = Sets.Piece(e) end
 		end
+		Sets.Trace("Direct %s: item set %d, %d items", tostring(source), sid, #g)
 		Sets.Judge("i" .. sid, g, true, itemID, function(list)
 			local okN, n = pcall(C_Item.GetItemSetInfo, sid)
 			return okN and type(n) == "string" and n ~= "" and n or Sets.CommonStem(list) or L["Item set %d"]:format(sid)
@@ -4527,7 +4609,15 @@ function Sets.Direct(source)
 		return true
 	end
 	local key, stem = Sets.Stem(info[2], me.slot)
-	if not key then return true end
+	if not key then
+		Sets.Trace("Direct %s: no item set, no name stem", tostring(source))
+		return true
+	end
+	-- a name set has no list of its own to check the cache against: only after a whole read
+	if not db.setsReadAt then
+		Sets.Trace("Direct %s: name set '%s' waits for the first whole read", tostring(source), key)
+		return true
+	end
 	-- the cached items without a set ID whose name holds the stem (as Sets.Group groups them)
 	local bySub, cloaks = {}, {}
 	for id, v in pairs(Sets.info) do
@@ -4551,6 +4641,7 @@ function Sets.Direct(source)
 			local all = {}
 			for _, e in ipairs(g) do all[#all + 1] = Sets.Piece(e) end
 			for _, e in ipairs(cloaks) do all[#all + 1] = Sets.Piece(e) end
+			Sets.Trace("Direct %s: name set '%s|%s', %d items", tostring(source), key, tostring(sub), #all)
 			Sets.Judge("n" .. key .. "|" .. sub, all, false, itemID, function()
 				return stem .. " (" .. L[Sets.TYPE[sub]] .. ")"
 			end)
@@ -4604,6 +4695,7 @@ end
 -- The toast: title, the set's name in its quality colour with "n/n pieces", a piece's icon and
 -- the sound. A click opens the Sets view when the auction house is open; otherwise it just closes.
 function Sets.Show(name, quality, n, icon, set, test)
+	Sets.Trace("Show %s", tostring(name))
 	local UI = _G.LibStub("BencepoUI-1.0")
 	local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
 	local r, g, b = 1, 1, 1
@@ -5006,6 +5098,10 @@ do
 	SlashCmdList.TRANSMOGSWEEP = function(msg)
 		_G.LibStub("BencepoUI-1.0"):Trail(ADDON, "/tsw " .. tostring(msg or ""))
 		if type(msg) == "string" and msg:lower():match("^%s*sets%s*$") then return Sets.Debug() end
+		if type(msg) == "string" and msg:lower():match("^%s*debug%s+sets%s*$") then
+			Sets.dbg = not Sets.dbg
+			return Print("Set complete trace " .. (Sets.dbg and "on (until reload)." or "off."))
+		end
 		ns.ToggleSettings()
 	end
 
@@ -5243,6 +5339,13 @@ end
 -- every addon is loaded now: Baganator, if it is there, gets the tint as well
 function handlers.PLAYER_LOGIN()
 	if db then pcall(Known.Baganator) end
+	-- no whole read of the collection yet on this account: one in the background (normal pace), so
+	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
+	if db and db.setToast and not db.setsReadAt then
+		C_Timer.After(20, function()
+			if not Sets.load.state and not InCombatLockdown() then Sets.Load() end
+		end)
+	end
 end
 handlers.PLAYER_LEVEL_UP = Known.Reset
 
