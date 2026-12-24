@@ -1597,19 +1597,23 @@ function Sets.ReadItem(itemID)
 	return true
 end
 
+-- The item names and set IDs of earlier sessions (db.setItems), read once per session.
+function Sets.ReadCache()
+	if Sets.cacheRead then return end
+	Sets.cacheRead = true
+	for id, v in pairs(db.setItems) do
+		local sid, name = v:match("^(%d+)\t(.*)$")
+		if sid then Sets.info[id] = { tonumber(sid), name } end
+	end
+end
+
 -- Starts reading the collection once per session (the cache from earlier sessions first).
 -- A client without the collection calls gets sets from the scanned items only (Sets.partial).
 function Sets.Load()
 	local ld = Sets.load
 	if ld.state == "none" and GetTime() - (ld.at or 0) > 30 then ld.state = nil end
 	if ld.state then return end
-	if not Sets.cacheRead then
-		Sets.cacheRead = true
-		for id, v in pairs(db.setItems) do
-			local sid, name = v:match("^(%d+)\t(.*)$")
-			if sid then Sets.info[id] = { tonumber(sid), name } end
-		end
-	end
+	Sets.ReadCache()
 	wipe(ld.visuals)
 	if TC.GetCategoryAppearances then
 		for _, cat in ipairs(Sets.CATS) do
@@ -1631,13 +1635,16 @@ end
 function Sets.Step()
 	local ld = Sets.load
 	ld.ticking = false
+	-- a learned look waits for the list (no whole read yet for Sets.Direct): bigger chunks and shorter
+	-- retry waits, a few seconds in all
+	local hurry = next(Sets.fresh) ~= nil and not (db and db.setsReadAt)
 	if ld.state == "walk" then
-		local stop = min(ld.vi + 50, #ld.visuals)
+		local stop = min(ld.vi + (hurry and 400 or 50), #ld.visuals)
 		for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
 		ld.vi = stop
 		if stop >= #ld.visuals then ld.state = "items" end
 	elseif ld.qi < #ld.queue then
-		local stop = min(ld.qi + 25, #ld.queue)
+		local stop = min(ld.qi + (hurry and 150 or 25), #ld.queue)
 		for i = ld.qi + 1, stop do
 			local id = ld.queue[i]
 			if not Sets.info[id] and not Sets.ReadItem(id) then ld.retry[#ld.retry + 1] = id end
@@ -1647,13 +1654,17 @@ function Sets.Step()
 		ld.queue, ld.retry, ld.qi, ld.round = ld.retry, ld.queue, 0, ld.round + 1
 		wipe(ld.retry)
 		ld.ticking = true
-		C_Timer.After(3, Sets.Step)
+		C_Timer.After(hurry and 1 or 3, Sets.Step)
 		return
 	end
 	local busy = Sets.Loading()
 	if not busy then
 		ld.failed = #ld.retry
-		if ld.state ~= "none" then ld.state = "done" end
+		if ld.state ~= "none" then
+			ld.state = "done"
+			-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct)
+			db.setsReadAt = time()
+		end
 		-- the set list is complete now: sets already complete are marked, a learned piece toasts
 		Sets.Settle()
 		Sets.Learned()
@@ -4291,6 +4302,7 @@ end
 -- due in combat waits for PLAYER_REGEN_ENABLED (registered only while one waits).
 ---------------------------------------------------------------------------
 Sets.learned, Sets.fresh, Sets.bySource, Sets.byVisual, Sets.apiSets, Sets.toastWait = {}, {}, {}, {}, {}, {}
+Sets.direct = {} -- source -> true once Sets.Direct judged it, or the tries while its item loads
 
 -- Which sets hold each source and look: item sets, name sets and the game's sets (when used).
 function Sets.MapBuild()
@@ -4409,7 +4421,26 @@ function Sets.Learned()
 	if ld.state == "none" then
 		-- no collection data on this client: no set list to judge
 		wipe(Sets.fresh)
+		wipe(Sets.direct)
 		return
+	end
+	-- right away: the sets of the learned item, from the cache, without waiting for the whole list
+	local again = false
+	for source in pairs(Sets.fresh) do
+		local tries = Sets.direct[source]
+		if tries ~= true then
+			tries = (tries or 0) + 1
+			if Sets.Direct(source) or tries >= 6 then Sets.direct[source] = true
+			else
+				Sets.direct[source] = tries
+				again = true
+			end
+		end
+	end
+	if again and not Sets.learnTimer then
+		-- the item's name is still loading
+		Sets.learnTimer = true
+		C_Timer.After(0.5, Sets.Learned)
 	end
 	if Sets.Loading() then return end
 	-- the learned items (and the other items of their looks) join the list if it lacks them
@@ -4426,6 +4457,106 @@ function Sets.Learned()
 		for _, set in ipairs(visual and Sets.byVisual[visual] or Sets.none) do Sets.CheckOne(set) end
 	end
 	wipe(Sets.fresh)
+	wipe(Sets.direct)
+end
+
+-- An item as a set piece (as Sets.AddItem files it): from the list when it has it, else read here.
+function Sets.Entry(id)
+	local it = Sets.coll[id]
+	if it ~= nil then return it or nil end
+	local _, _, _, equip, _, classID, subID = GetItemInfoInstant(id)
+	local slot = Sets.SLOT[equip or ""]
+	if classID ~= 4 or not slot then return nil end
+	local sub = slot == "back" and "back" or (subID and subID >= 1 and subID <= 4 and subID) or nil
+	if not sub then return nil end
+	local ok, visual, source = pcall(TC.GetItemInfo, id)
+	if not ok or not source then return nil end
+	return { itemID = id, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
+end
+
+-- A new piece table for Sets.Slot (it writes alts into the pieces).
+function Sets.Piece(e)
+	return { itemID = e.itemID, source = e.source, visual = e.visual, slot = e.slot, inv = e.inv, sub = e.sub }
+end
+
+-- One set built here: complete and not toasted before -> marked and toasted (once per set, the same
+-- key as in Sets.Group, so the list's later check finds it done).
+function Sets.Judge(id, list, perLook, itemID, name)
+	if db.setsDone[id] then return end
+	local pieces = Sets.Slot(list, perLook)
+	if not pieces[2] then return end
+	for _, p in ipairs(pieces) do
+		if not Sets.PieceKnown(p) then return end
+	end
+	local set = Sets.made[id] or { setID = id, classMask = 0 }
+	Sets.made[id] = set
+	if perLook then set.game, set.label = true, L["game set"] end
+	set.name = set.name or name(list)
+	set.fits = Sets.Fits(pieces)
+	if not Sets.pieces[id] then Sets.pieces[id] = pieces end
+	db.setsDone[id] = time()
+	Sets.Announce(set, #pieces, itemID)
+end
+
+-- The fast path for the toast (Dec 2026: it came minutes late while the whole collection was read):
+-- the item set or name sets of the learned item, from the item names of an earlier whole read
+-- (db.setItems; db.setsReadAt marks that one finished). Without such a read the list decides.
+-- false: the item's name is not loaded yet (asked again).
+function Sets.Direct(source)
+	if not db.setsReadAt then return true end
+	Sets.ReadCache()
+	local okI, si = pcall(TC.GetSourceInfo, source)
+	local itemID = okI and type(si) == "table" and si.itemID
+	local me = itemID and Sets.Entry(itemID)
+	if not me then return true end
+	local info = Sets.info[itemID]
+	if not info then
+		if not Sets.ReadItem(itemID) then return false end
+		info = Sets.info[itemID]
+	end
+	if info[1] > 0 then
+		local sid, g = info[1], {}
+		for id, v in pairs(Sets.info) do
+			local e = v[1] == sid and Sets.Entry(id)
+			if e then g[#g + 1] = Sets.Piece(e) end
+		end
+		Sets.Judge("i" .. sid, g, true, itemID, function(list)
+			local okN, n = pcall(C_Item.GetItemSetInfo, sid)
+			return okN and type(n) == "string" and n ~= "" and n or Sets.CommonStem(list) or L["Item set %d"]:format(sid)
+		end)
+		return true
+	end
+	local key, stem = Sets.Stem(info[2], me.slot)
+	if not key then return true end
+	-- the cached items without a set ID whose name holds the stem (as Sets.Group groups them)
+	local bySub, cloaks = {}, {}
+	for id, v in pairs(Sets.info) do
+		if v[1] == 0 then
+			v[3] = v[3] or v[2]:lower()
+			local e = v[3]:find(key, 1, true) and Sets.Entry(id)
+			if e and Sets.Stem(v[2], e.slot) == key then
+				if e.slot == "back" then
+					cloaks[#cloaks + 1] = e
+				else
+					local g = bySub[e.sub] or { slots = {}, n = 0 }
+					bySub[e.sub] = g
+					if not g.slots[e.slot] then g.slots[e.slot], g.n = true, g.n + 1 end
+					g[#g + 1] = e
+				end
+			end
+		end
+	end
+	for sub, g in pairs(bySub) do
+		if g.n >= Sets.MIN_SLOTS and (me.slot == "back" or sub == me.sub) then
+			local all = {}
+			for _, e in ipairs(g) do all[#all + 1] = Sets.Piece(e) end
+			for _, e in ipairs(cloaks) do all[#all + 1] = Sets.Piece(e) end
+			Sets.Judge("n" .. key .. "|" .. sub, all, false, itemID, function()
+				return stem .. " (" .. L[Sets.TYPE[sub]] .. ")"
+			end)
+		end
+	end
+	return true
 end
 
 -- One PLAYER_REGEN_ENABLED after combat, registered only while something waits for it.
@@ -4479,11 +4610,22 @@ function Sets.Show(name, quality, n, icon, set, test)
 	if qc then r, g, b = qc.r, qc.g, qc.b end
 	local line = ("|cff%02x%02x%02x%s|r  %s"):format(floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5),
 		name, L["%d/%d pieces"]:format(n, n))
-	UI:Toast(C, {
+	local f = UI:Toast(C, {
 		addon = ADDON, title = test and L["Set complete! (test)"] or L["Set complete!"], lines = { line },
 		icon = icon or "Interface\\Icons\\INV_Chest_Cloth_17", sound = db.setSound or "kit:LEVEL_UP",
 		data = set, onClick = function() Sets.OpenFromToast() end,
 	})
+	-- the toast hangs on its anchor, which is only shown in Edit Mode; should the hidden anchor have
+	-- no place on screen yet, the toast goes to the anchor's saved spot itself (never held for Edit Mode)
+	if f and f.GetTop and not f:GetTop() then
+		local pos = db.toastPos
+		f:ClearAllPoints()
+		if type(pos) == "table" and tonumber(pos[1]) and tonumber(pos[2]) then
+			f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2])
+		else
+			f:SetPoint("TOP", UIParent, "TOP", 0, -160)
+		end
+	end
 end
 
 -- The Sets view in TransmogSweep's tab, if the auction house is open.
