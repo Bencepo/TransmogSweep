@@ -2985,7 +2985,6 @@ local function BuildUI()
 		debounce.max.Typed(text, (tonumber(text) or 0) == db.maxGold)
 	end)
 	ui.maxBox = maxBox
-	ui.modeSet:SetPoint("LEFT", maxBox, "RIGHT", 14, 0)
 	if db.style ~= "blizzard" then
 		-- the two input fields as the menus' dark wells
 		for _, box in ipairs({ search, maxBox }) do
@@ -3040,6 +3039,7 @@ local function BuildUI()
 	ui.modeSet = FlatButton(ui, 64, 22)
 	ui.modeSet:SetText(L["Sets"])
 	ui.modeSet:SetScript("OnClick", function() Sets.Pick("set") end)
+	ui.modeSet:SetPoint("LEFT", ui.maxBox, "RIGHT", 14, 0)
 	Tip(ui.modeSet, L["Sets"], L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."])
 
 	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
