@@ -4224,10 +4224,16 @@ do
 			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
 			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint",
-			bugUrl = BUG_URL,
+			bugUrl = BUG_URL, tabs = true, site = "https://bencepo.github.io/transmogsweep/",
 		})
 		local w = settingsWin
 		local X, R = 16, 250
+		-- tabs (BencepoUI 33), in this order; the sections below pick theirs with w:Tab(key)
+		for _, t in ipairs({ { "list", L["List"], "shirt" }, { "ah", L["Auction house"], "gavel" },
+			{ "general", L["General"], "gear" }, { "look", L["Look"], "palette" } }) do
+			w:Tab(t[1], t[2], t[3])
+		end
+		w:Tab("list")
 
 		-- always visible: the two list actions and how it counts
 		local top = w:Banner(104)
@@ -4257,6 +4263,7 @@ do
 		sec:Check(X, -80, L["Hide what I bought"], L["Bought appearances stay hidden until you learn them (wear the item or sell it to a vendor), at most two weeks."],
 			function() return db.hideBought end, function(v) db.hideBought = v and true or false Changed() end)
 
+		w:Tab("ah")
 		sec = w:Section("ah", L["Auction house"], 104, "gavel")
 		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
 			function() return SmallTab() end, function(v)
@@ -4359,6 +4366,7 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
+		w:Tab("general")
 		sec = w:Section("recipes", L["Recipes"], 32, "book")
 		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
@@ -4505,6 +4513,7 @@ do
 		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
+		w:Tab("look")
 		sec = w:Section("style", L["Appearance"], 56, "palette")
 		local function CurrentStyle() return db.style or "logo" end
 		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(true), CurrentStyle, function(v)
@@ -4514,6 +4523,7 @@ do
 		end, L["Colours of TransmogSweep's tab and windows. Applies after reloading the interface."])
 		sec:Text(R, -10, L["A new style applies after reloading the interface (/reload)."], 200)
 		sec:WindowLook(UI:Look(db))
+		w:Footer()
 	end
 
 	local function EnsureSettings()
@@ -4535,6 +4545,7 @@ do
 	SLASH_TRANSMOGSWEEP2 = "/transmogsweep"
 	SLASH_TRANSMOGSWEEP3 = "/ts"
 	SlashCmdList.TRANSMOGSWEEP = function(msg)
+		_G.LibStub("BencepoUI-1.0"):Trail(ADDON, "/tsw " .. tostring(msg or ""))
 		if type(msg) == "string" and msg:lower():match("^%s*sets%s*$") then return Sets.Debug() end
 		ns.ToggleSettings()
 	end
@@ -4682,6 +4693,21 @@ function handlers.ADDON_LOADED(name)
 	end
 	-- the player's style (Settings > Appearance) recolours C before any frame is built
 	pcall(function() local UI = _G.LibStub("BencepoUI-1.0") UI:ApplyStyle(C, db.style, UI:Look(db)) end)
+	-- Report a bug, What's new and settings strings (BencepoUI 33): the options and colours; no caches,
+	-- purchases or hidden items
+	pcall(function()
+		local UI = _G.LibStub("BencepoUI-1.0")
+		if not UI.Register then return end
+		UI:Register(ADDON, { sv = db, theme = C, bugUrl = BUG_URL, site = "https://bencepo.github.io/transmogsweep/",
+			whatsNew = ns.WhatsNew, share = { version = 1, db = function() return db end, keys = function()
+				local list = { "knownPlaces", "knownColors", "look", "style" }
+				for k in pairs(defaults) do
+					if type(k) == "string" and not k:lower():find("pos") and not k:lower():find("point") then list[#list + 1] = k end
+				end
+				table.sort(list)
+				return list
+			end } })
+	end)
 	-- itemID -> "known": settled tooltip verdicts. Version 2: random suffix items were cached
 	-- as known from a tooltip without collection line, so the old cache is dropped once.
 	if db.tipCacheV ~= 2 then
