@@ -3342,20 +3342,23 @@ local function BuildUI()
 		local t = CreateFrame("Button", nil, list, "BackdropTemplate")
 		t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		Flat(t, C.panel, C.line)
-		-- tight: icon, up to two lines of name and the price in 88 pixels (four rows in the window)
+		-- icon, up to two lines of name and one line of price; sizes follow the tile height (ns.LayoutGallery)
 		t.icon = t:CreateTexture(nil, "ARTWORK")
-		t.icon:SetSize(36, 36)
-		t.icon:SetPoint("TOP", 0, -5)
+		t.icon:SetSize(30, 30)
+		t.icon:SetPoint("TOP", 0, -3)
 		t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		t.price:SetPoint("BOTTOM", 0, 3)
+		t.price:SetPoint("LEFT", 2, 0)
+		t.price:SetPoint("RIGHT", -2, 0)
+		t.price:SetWordWrap(false)
 		t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -2)
-		t.name:SetPoint("LEFT", 4, 0)
-		t.name:SetPoint("RIGHT", -4, 0)
-		t.name:SetPoint("BOTTOM", 0, 17)
+		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -1)
+		t.name:SetPoint("LEFT", 3, 0)
+		t.name:SetPoint("RIGHT", -3, 0)
+		t.name:SetPoint("BOTTOM", t.price, "TOP", 0, 1)
 		t.name:SetJustifyV("MIDDLE")
 		t.name:SetWordWrap(true)
-		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		t.price:SetPoint("BOTTOM", 0, 4)
 		t:SetScript("OnEnter", ui.rows[1]:GetScript("OnEnter"))
 		t:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		t:SetScript("OnClick", ui.rows[1]:GetScript("OnClick"))
@@ -3368,15 +3371,29 @@ local function BuildUI()
 		t.e = e
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
-		-- a name too long for two lines takes the smaller font (three lines) rather than being cut
-		t.name:SetFontObject("GameFontHighlightSmall")
-		ns.SetName(t.name, e)
+		-- at most two lines of name; a longer name takes the smaller font first, and is never cut:
+		-- only if two small lines are still not enough may it use a third
 		local tiny = Global("GameFontHighlightExtraSmall") or Global("SystemFont_Tiny")
+		local size = t.iconSize or 30
+		t.icon:SetSize(size, size)
+		t.name:SetFontObject("GameFontHighlightSmall")
+		t.name:SetMaxLines(2)
+		ns.SetName(t.name, e)
 		if tiny and t.name:IsTruncated() then
 			t.name:SetFontObject(tiny)
 			ns.SetName(t.name, e)
+			if t.name:IsTruncated() then
+				-- the third small line takes its room from the icon
+				size = max(14, size - 12)
+				t.icon:SetSize(size, size)
+				t.name:SetMaxLines(3)
+				ns.SetName(t.name, e)
+			end
 		end
+		-- the price stays on one line
+		t.price:SetFontObject("GameFontHighlight")
 		t.price:SetText(Money(e.price))
+		if t.price:IsTruncated() then t.price:SetFontObject("GameFontHighlightSmall") end
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
 	end
@@ -3385,10 +3402,15 @@ local function BuildUI()
 		for _, h in pairs(ui.headers) do h:SetShown(not on) end
 		if ui.headSep then ui.headSep:SetShown(not on) end
 		if not on then ApplyColumns() return end
-		local TW, TH, GAP = 112, 88, 4
+		-- four rows fill the list: tile height = (list height - 3 gaps) / 4; a very low window shows fewer
+		local TW, GAP, ROWS, MIN_TH = 112, 4, 4, 58
 		local w, h = ui.list:GetWidth() - 24, ui.list:GetHeight() - 16
 		local cols = max(1, floor((w + GAP) / (TW + GAP)))
-		local tileRows = max(1, floor((h + GAP) / (TH + GAP)))
+		local tileRows = ROWS
+		while tileRows > 1 and floor((h - (tileRows - 1) * GAP) / tileRows) < MIN_TH do tileRows = tileRows - 1 end
+		local TH = max(MIN_TH, floor((h - (tileRows - 1) * GAP) / tileRows))
+		-- the icon gives way first, so that two lines of name and the price always fit
+		local iconSize = max(18, min(32, TH - 3 - 1 - 24 - 1 - 14 - 3))
 		cols = min(cols, #ui.tiles)
 		tileRows = min(tileRows, floor(#ui.tiles / cols))
 		ui.galleryCols = cols
@@ -3398,6 +3420,8 @@ local function BuildUI()
 			local c, r = (i - 1) % cols, floor((i - 1) / cols)
 			t:ClearAllPoints()
 			t:SetSize(tw, TH)
+			t.iconSize = iconSize
+			t.icon:SetSize(iconSize, iconSize)
 			t:SetPoint("TOPLEFT", 8 + c * (tw + GAP), -8 - r * (TH + GAP))
 			if i > rowsShown then t:Hide() end
 		end
