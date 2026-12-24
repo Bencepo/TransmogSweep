@@ -55,6 +55,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 
 ### Fixes
 
+- Set complete: the toast comes within a second or two of learning the last piece, also when the auction house was not opened this session (it could come minutes later). The sets of the learned item are judged at once from the item names read before; the first full read of the collection, when one is needed, takes seconds instead of minutes while a learned look waits. The toast never waits for Edit Mode.
 - Sets: sorting by a column now sorts every row by it, in both directions: To complete by the actual cost (sets under 1 gold no longer come after the 1000 gold ones; sets with nothing on sale last), Missing, Set, Collected and Auction house as well. Click a header again to reverse it.
 - Sets: the scan's status and the summary under the list each keep one line and no longer lie on top of each other; a text too long for its room gets a slightly smaller font instead of being cut.
 - Sets: the sets of the last Appearances scan show right away; before, their items waited until the whole collection was read, so the view stayed empty and looked as if it needed a scan of its own. While the collection is still read, the list says how far it is and that the Appearances scan is used, no new scan needed.
