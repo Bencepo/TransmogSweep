@@ -60,6 +60,8 @@ local defaults = {
 	setsAllClasses = false, -- Sets: also the sets of other classes
 	setsNoAH = false,    -- Sets: also sets with no missing piece on the auction house
 	setSort = "near",    -- Sets: "near" fewest missing pieces first, "cost" cheapest to complete first
+	knownOn = true,      -- tint known items at merchants, in bags, bank, mail and guild bank
+	knownTick = true,    -- a tick on known items as well
 }
 
 local db
@@ -690,6 +692,305 @@ function Pet.Known(e)
 	if r == true then return true end
 	if r == "loading" or n == 0 then return nil end
 	return false
+end
+end
+
+---------------------------------------------------------------------------
+-- Known items outside the auction house: a tint on the game's item buttons at merchants, in the
+-- bags, bank, mail and guild bank. Only textures of our own on those buttons, made once per button
+-- and shown or hidden; the game's frames and functions are hooked with hooksecurefunc only.
+---------------------------------------------------------------------------
+
+local Known = { cache = {}, tries = {},
+	tint = setmetatable({}, { __mode = "k" }),  -- button -> { tex, tick }
+	args = setmetatable({}, { __mode = "k" }),  -- button -> { item, place } of its last update
+	placeOf = setmetatable({}, { __mode = "k" }), -- button -> place, or false
+	noTick = setmetatable({}, { __mode = "k" }),  -- Baganator: button -> true (its corner widget is the tick), widget -> button
+	ICONS = "Interface\\AddOns\\TransmogSweep\\Icons\\",
+	PLACES = { "merchant", "bags", "bank", "mail", "guildbank" },
+	-- frames whose item buttons are tinted, by name, for the place switches
+	FRAMES = { { "^ContainerFrame", "bags" }, { "^BankFrame", "bank" }, { "^AccountBank", "bank" },
+		{ "^GuildBankFrame", "guildbank" }, { "^InboxFrame", "mail" }, { "^OpenMailFrame", "mail" },
+		{ "^SendMailFrame", "mail" }, { "^MailFrame", "mail" }, { "^MerchantFrame", "merchant" } },
+	COLORS = { known = { 0.25, 0.75, 0.42, 0.5 }, later = { 0.88, 0.63, 0.25, 0.5 }, unusable = { 0.82, 0.28, 0.28, 0.5 } },
+}
+do
+-- What an item is for this character: "known", "later" (skill or level too low), "unusable" (wrong
+-- class, armour type or profession), false: none of these (new, or nothing to collect), nil: the
+-- item's data is still loading. item: an item link or an item ID.
+function Known.Of(item)
+	local id, _, _, inv, _, classID, subID = GetItemInfoInstant(item)
+	if type(item) == "string" then
+		local species = tonumber(item:match("battlepet:(%d+)"))
+		if species then return Pet.Journal({ species = species }) and "known" or false end
+	end
+	if not id then return nil end
+	if classID == RECIPE_CLASS then
+		local cache = RecipeKnownCache()
+		if cache[id] then return "known" end
+		local rs = RecipeState(id)
+		if not rs then return nil end
+		if rs.known then
+			cache[id] = true
+			return "known"
+		end
+		if not subID or subID < 1 or subID > 11 then return false end -- books and others: no profession
+		local prof = MyProfessions()[subID]
+		if not prof then return "unusable" end
+		if not rs.canLearn or (rs.skill or 0) > (prof.rank or 0) then return "later" end
+		return false
+	end
+	local kind = Pet.KindOf(id, classID, subID)
+	if kind == false then return nil end
+	if kind then
+		local k = Pet.Known({ id = id, petKind = kind })
+		if k == nil then return nil end
+		return k and "known" or false
+	end
+	if classID ~= 2 and classID ~= 4 then return false end
+	local visual, source = TC.GetItemInfo(item)
+	if not source then return false end -- rings, trinkets and other gear without a look
+	local can = Collectable(source)
+	if can == nil then return nil end
+	local e = { source = source, visual = visual, class = classID, sub = subID, inv = inv }
+	local isKnown
+	if can == "api" then
+		isKnown = VisualKnown(e)
+	else
+		local tip = TipState(item)
+		if not tip then return nil end
+		isKnown = tip ~= "unknown" -- "other": the look is known through another item (Ben, #30 2a)
+	end
+	if isKnown then return "known" end
+	if not ClassFits(e) then return "unusable" end
+	local req = select(5, GetItemInfo(item))
+	if req and req > (UnitLevel("player") or 0) then return "later" end
+	return false
+end
+
+-- Known.Of with a cache per item; nil (still loading) is not kept.
+function Known.State(item)
+	local s = Known.cache[item]
+	if s ~= nil then return s end
+	s = Known.Of(item)
+	if s ~= nil then Known.cache[item] = s end
+	return s
+end
+
+-- The place a button belongs to: "bags", "bank", "mail", "guildbank", "merchant"; false: none of ours.
+function Known.Place(button)
+	local p = Known.placeOf[button]
+	if p ~= nil then return p end
+	p = false
+	local f, depth = button, 0
+	while f and depth < 6 and not p do
+		local name = f.GetName and f:GetName()
+		if name then
+			for _, m in ipairs(Known.FRAMES) do
+				if name:find(m[1]) then
+					p = m[2]
+					break
+				end
+			end
+		end
+		f = f.GetParent and f:GetParent()
+		depth = depth + 1
+	end
+	Known.placeOf[button] = p
+	return p
+end
+
+function Known.Hide(button)
+	local t = Known.tint[button]
+	if t then
+		t.tex:Hide()
+		t.tick:Hide()
+	end
+end
+
+-- Shows the tint of a state on a button; made on first use.
+function Known.Paint(button, state)
+	local t = Known.tint[button]
+	if not t then
+		local icon = button.icon or button.Icon or (button.GetName and button:GetName() and _G[button:GetName() .. "IconTexture"])
+		local tex = button:CreateTexture(nil, "ARTWORK", nil, 7)
+		if icon and icon.GetObjectType then tex:SetAllPoints(icon) else tex:SetAllPoints(button) end
+		tex:SetColorTexture(1, 1, 1, 1)
+		local tick = button:CreateTexture(nil, "OVERLAY", nil, 7)
+		tick:SetTexture(Known.ICONS .. "tick")
+		tick:SetSize(12, 12)
+		tick:SetPoint("TOPRIGHT", icon and icon.GetObjectType and icon or button, "TOPRIGHT", -1, -1)
+		t = { tex = tex, tick = tick }
+		Known.tint[button] = t
+	end
+	local c = db.knownColors[state] or Known.COLORS[state]
+	t.tex:SetVertexColor(c[1], c[2], c[3], c[4] or 0.5)
+	t.tex:Show()
+	t.tick:SetShown(state == "known" and db.knownTick and not Known.noTick[button])
+end
+
+-- Tints one button for an item at a place, or takes the tint off. Items still loading are asked
+-- again a little later (Known.Retry).
+function Known.Apply(button, item, place)
+	if not button then return end
+	if not item or not place or not db then
+		Known.args[button] = nil
+		return Known.Hide(button)
+	end
+	local args = Known.args[button]
+	if args then args[1], args[2] = item, place else Known.args[button] = { item, place } end
+	if not db.knownOn or not db.knownPlaces[place] then return Known.Hide(button) end
+	local state = Known.State(item)
+	if state == nil then
+		Known.Hide(button)
+		local n = (Known.tries[item] or 0) + 1
+		Known.tries[item] = n
+		if n <= 10 then Known.Later() end
+		return
+	end
+	Known.tries[item] = nil
+	-- merchants show what you cannot use in red already (Ben, #30 4a)
+	if not state or (state == "unusable" and place == "merchant") then return Known.Hide(button) end
+	Known.Paint(button, state)
+end
+
+-- Every button tinted before, again (settings changed, something learned, data loaded).
+function Known.RefreshAll()
+	Known.waiting = false
+	for button, args in pairs(Known.args) do
+		if button:IsVisible() then Known.Apply(button, args[1], args[2]) end
+	end
+	if not (db and db.knownOn) then
+		for button in pairs(Known.tint) do Known.Hide(button) end
+	end
+	local bag = Global("Baganator")
+	if Known.bagOn and bag and bag.API and bag.API.RequestItemButtonsRefresh then pcall(bag.API.RequestItemButtonsRefresh) end
+end
+
+function Known.Later()
+	if Known.waiting then return end
+	Known.waiting = true
+	C_Timer.After(0.5, Known.RefreshAll)
+end
+
+-- Something learned (or a level gained): every state is worked out again.
+function Known.Reset()
+	wipe(Known.cache)
+	wipe(Known.tries)
+	Known.Later()
+end
+
+-- The link an item button shows: from the game's call, else from the button (bank) or the open mail.
+function Known.LinkOf(button, item, place)
+	if type(item) == "string" then return item end
+	local info = button.itemInfo
+	if type(info) == "table" and info.hyperlink then return info.hyperlink end
+	if place == "mail" and item then
+		local open = Global("OpenMailFrame")
+		local inbox = Global("InboxFrame")
+		local list = open and open.OpenMailAttachments
+		if list and inbox and inbox.openMailID and GetInboxItemLink then
+			for i, b in ipairs(list) do
+				if b == button then return GetInboxItemLink(inbox.openMailID, i) or item end
+			end
+		end
+	end
+	return item
+end
+
+-- The game's item buttons in bags, bank, mail and guild bank all go through SetItemButtonQuality.
+function Known.OnQuality(button, _, item)
+	if not db or not button then return end
+	local place = Known.Place(button)
+	if not place or place == "merchant" then return end
+	Known.Apply(button, item and Known.LinkOf(button, item, place), place)
+end
+
+-- The merchant's page (or the buyback page) after the game filled it.
+function Known.OnMerchant()
+	if not db then return end
+	local frame = Global("MerchantFrame")
+	if not frame then return end
+	local buyback = frame.selectedTab ~= 1
+	local perPage = buyback and (Global("BUYBACK_ITEMS_PER_PAGE") or 12) or (Global("MERCHANT_ITEMS_PER_PAGE") or 10)
+	local count = buyback and GetNumBuybackItems() or GetMerchantNumItems()
+	for i = 1, 12 do
+		local button = _G["MerchantItem" .. i .. "ItemButton"]
+		if button then
+			local index = buyback and i or ((frame.page or 1) - 1) * perPage + i
+			local link
+			if i <= perPage and index <= count then
+				link = buyback and GetBuybackItemLink(index) or GetMerchantItemLink(index)
+			end
+			Known.Apply(button, link, "merchant")
+		end
+	end
+end
+
+-- Baganator (optional, only when it is loaded): a corner widget through its public plugin API. The
+-- widget is the tick; the tint is our texture on Baganator's button, as on the game's.
+function Known.BagUpdate(widget, details)
+	local button = Known.noTick[widget]
+	local link = type(details) == "table" and details.itemLink or nil
+	if not button or not db then return false end
+	local place = "bags"
+	local f, depth = button, 0
+	while f and depth < 8 do
+		local name = f.GetName and f:GetName()
+		if name and name:find("[Bb]ank") then
+			place = name:find("[Gg]uild") and "guildbank" or "bank"
+			break
+		end
+		f = f.GetParent and f:GetParent()
+		depth = depth + 1
+	end
+	Known.Apply(button, link, place)
+	if not (link and db.knownOn and db.knownPlaces[place] and db.knownTick) then return false end
+	local state = Known.State(link)
+	if state == nil then return nil end
+	return state == "known"
+end
+
+function Known.Baganator()
+	local bag = Global("Baganator")
+	local api = bag and bag.API
+	if Known.bagOn or not (api and api.RegisterCornerWidget) then return end
+	Known.bagOn = true
+	pcall(api.RegisterCornerWidget, "TransmogSweep: " .. L["known items"], "transmogsweep_known", function(widget, details)
+		local ok, r = pcall(Known.BagUpdate, widget, details)
+		if ok then return r end
+		return false
+	end, function(button)
+		local widget = CreateFrame("Frame", nil, button)
+		widget:SetSize(12, 12)
+		local tex = widget:CreateTexture(nil, "OVERLAY")
+		tex:SetAllPoints()
+		tex:SetTexture(Known.ICONS .. "tick")
+		Known.noTick[widget] = button -- widget -> its button
+		Known.noTick[button] = true
+		return widget
+	end, { corner = "top_right", priority = 1 })
+end
+
+-- A hook must never stop the game's own code: errors are caught and shown once.
+function Known.Safe(fn)
+	return function(...)
+		local ok, err = pcall(fn, ...)
+		if not ok and not Known.failed then
+			Known.failed = true
+			Print(err)
+		end
+	end
+end
+
+function Known.Hook()
+	if Known.hooked then return end
+	Known.hooked = true
+	if type(Global("SetItemButtonQuality")) == "function" then hooksecurefunc("SetItemButtonQuality", Known.Safe(Known.OnQuality)) end
+	local merchant = Known.Safe(Known.OnMerchant)
+	for _, name in ipairs({ "MerchantFrame_UpdateMerchantInfo", "MerchantFrame_UpdateBuybackInfo", "MerchantFrame_UpdateItemQualityBorders" }) do
+		if type(_G[name]) == "function" then hooksecurefunc(name, merchant) end
+	end
 end
 end
 
@@ -4013,6 +4314,144 @@ do
 		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
+		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
+		-- (the section is the window's width: 470)
+		sec = w:Section("outside", L["Outside the auction house"], 200, "bag")
+		do
+			local MID = 235
+			local function Centre(b, y)
+				local width = 40 + (b.label and b.label:GetStringWidth() or 0)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", sec, "TOPLEFT", floor(MID - width / 2), y)
+			end
+			-- a caption between two lines that fade out to the sides
+			local function Heading(text, y)
+				local fs = sec:Caption(0, y, text)
+				local tw = fs:GetStringWidth()
+				fs:ClearAllPoints()
+				fs:SetPoint("TOPLEFT", sec, "TOPLEFT", floor(MID - tw / 2), y)
+				for side = -1, 1, 2 do
+					local line = sec:CreateTexture(nil, "ARTWORK")
+					line:SetColorTexture(1, 1, 1, 1)
+					line:SetSize(150, 1)
+					local x = side < 0 and floor(MID - tw / 2 - 14 - 150) or floor(MID + tw / 2 + 14)
+					line:SetPoint("TOPLEFT", sec, "TOPLEFT", x, y - 7)
+					local a1, a2 = 0, 0.6
+					if side > 0 then a1, a2 = 0.6, 0 end
+					local c = C.accent
+					if line.SetGradient and CreateColor then
+						pcall(line.SetGradient, line, "HORIZONTAL", CreateColor(c[1], c[2], c[3], a1), CreateColor(c[1], c[2], c[3], a2))
+					else
+						line:SetVertexColor(c[1], c[2], c[3], 0.3)
+					end
+				end
+			end
+			local function Refresh()
+				Known.RefreshAll()
+				w:Refresh()
+			end
+
+			Centre(sec:Check(X, -8, L["Tint known items"], L["Colours the items your character knows, will be able to use later, or can never use, at merchants, in your bags, bank, mail and guild bank. Items new for you stay as they are."],
+				function() return db.knownOn end, function(v) db.knownOn = v and true or false Known.RefreshAll() end), -8)
+
+			Heading(L["Places"], -38)
+			local PLACES = {
+				{ "merchant", L["Merchant"], L["Merchants and their buyback page. Items your character cannot use are left to the game's own red there."] },
+				{ "bags", L["Bags"], L["Your bags. With Baganator, its bags as well (Baganator's corner widget \"TransmogSweep: known items\")."] },
+				{ "bank", L["Bank"], L["Your bank."] },
+				{ "mail", L["Mail"], L["The inbox, an open letter and the items you send."] },
+				{ "guildbank", L["Guild bank"], L["Your guild's bank."] },
+			}
+			local list = {}
+			for i, p in ipairs(PLACES) do
+				local key = p[1]
+				list[i] = { key == "bags" and "bag" or "file", p[2], function()
+					db.knownPlaces[key] = not db.knownPlaces[key]
+					Known.RefreshAll()
+				end, p[3] .. "\n\n" .. L["Click to switch it on or off."] }
+			end
+			local _, placeTiles = sec:Tiles(MID - 207, -60, 414, 5, list, 50)
+			for i, b in ipairs(placeTiles) do
+				local key = PLACES[i][1]
+				if key ~= "bags" then b.icon:SetTexture(Known.ICONS .. key) end
+				local fs = b:GetFontString()
+				local function Paint()
+					local on = db.knownPlaces[key]
+					local c = on and C.accent or C.line
+					b:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+					local ic = on and C.accent or C.muted
+					b.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
+					local tc = on and C.text or C.muted
+					if fs then fs:SetTextColor(tc[1], tc[2], tc[3]) end
+				end
+				b:HookScript("OnLeave", Paint)
+				w:OnRefresh(Paint)
+				Paint()
+			end
+
+			Heading(L["Colours"], -126)
+			local SWATCHES = {
+				{ "known", L["Known"], L["Known to your character: a recipe it has learned, a pet, mount or toy you have, or an appearance you have collected (also through another item)."] },
+				{ "later", L["Later"], L["Not yet: your profession skill or your level is too low."] },
+				{ "unusable", L["Not usable"], L["Your character can never use it: wrong class, armour type or profession."] },
+			}
+			-- the row centred: each swatch is 30 wide, 8 to its label, 18 to the next
+			local measure = sec:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			local widths, total = {}, 0
+			for i, sw in ipairs(SWATCHES) do
+				measure:SetText(sw[2])
+				widths[i] = 38 + measure:GetStringWidth()
+				total = total + widths[i] + 18
+			end
+			measure:SetText(L["Reset"])
+			local resetW = measure:GetStringWidth()
+			measure:Hide()
+			local x = floor(MID - (total + resetW) / 2)
+			for i, sw in ipairs(SWATCHES) do
+				local state, label = sw[1], sw[2]
+				local function Get() return db.knownColors[state] end
+				local function Set(r, g, b, a)
+					local c = db.knownColors[state]
+					c[1], c[2], c[3] = r, g, b
+					if a then c[4] = a end
+					Refresh()
+				end
+				local b = sec:Swatch(x, -150, label, sw[3] .. "\n\n" .. L["Click for the colour and its opacity."], Get, function(c) Set(c[1], c[2], c[3]) end)
+				-- the colour picker with its opacity slider (the swatch's own one has none)
+				b:SetScript("OnClick", function()
+					UI:PickColor(w.T, label, Get(), Set, nil, true, b)
+				end)
+				x = x + widths[i] + 18
+			end
+			local reset = CreateFrame("Button", nil, sec)
+			reset:SetPoint("TOPLEFT", sec, "TOPLEFT", x, -151)
+			reset:SetSize(resetW + 4, 16)
+			local resetText = reset:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			resetText:SetPoint("LEFT", 0, 0)
+			resetText:SetText(L["Reset"])
+			local underline = reset:CreateTexture(nil, "ARTWORK")
+			underline:SetColorTexture(1, 1, 1, 1)
+			underline:SetHeight(1)
+			underline:SetPoint("TOPLEFT", resetText, "BOTTOMLEFT", 0, -1)
+			underline:SetPoint("TOPRIGHT", resetText, "BOTTOMRIGHT", 0, -1)
+			local function PaintReset(hover)
+				local c = hover and C.accent or C.muted
+				resetText:SetTextColor(c[1], c[2], c[3])
+				underline:SetVertexColor(c[1], c[2], c[3], 0.8)
+			end
+			reset:SetScript("OnEnter", function() PaintReset(true) end)
+			reset:SetScript("OnLeave", function() PaintReset(false) end)
+			Tip(reset, L["Reset colours"], L["Back to the colours TransmogSweep starts with: green, amber and red at half opacity."])
+			reset:SetScript("OnClick", function()
+				for state, c in pairs(Known.COLORS) do db.knownColors[state] = { c[1], c[2], c[3], c[4] } end
+				Refresh()
+			end)
+			PaintReset(false)
+
+			Centre(sec:Check(X, -176, L["Tick on known items"], L["A small tick in the corner of known items, so the colour is not the only sign."],
+				function() return db.knownTick end, function(v) db.knownTick = v and true or false Known.RefreshAll() end), -176)
+		end
+
 		sec = w:Section("general", L["General"], 32, "gear")
 		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
@@ -4123,6 +4562,7 @@ function coalesce.FlushCollection()
 	coalesce.collection = false
 	wipe(known.src)
 	wipe(known.vis)
+	Known.Reset()
 	dirty = true
 	if ui and ui:IsShown() and not buy.state then Redraw() end
 end
@@ -4136,6 +4576,7 @@ end
 function coalesce.FlushRecipes()
 	coalesce.recipes = false
 	profCache = nil
+	Known.Reset()
 	wipe(asyncVerify.failed)
 	local recipeItems = mode == "recipe" and items or store.recipe.items or {}
 	for _, e in pairs(recipeItems) do e.rs = nil end
@@ -4154,6 +4595,7 @@ end
 -- A pet or mount learned (or released): the pets and mounts are asked again.
 function coalesce.FlushPets()
 	coalesce.pets = false
+	Known.Reset()
 	wipe(asyncVerify.failed)
 	local petItems = mode == "pet" and items or store.pet.items
 	for _, e in pairs(petItems) do e.ps = nil end
@@ -4180,6 +4622,15 @@ function handlers.ADDON_LOADED(name)
 	db.bought = db.bought or {}
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
 	db.minimap = db.minimap or {}
+	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)
+	db.knownPlaces = type(db.knownPlaces) == "table" and db.knownPlaces or {}
+	for _, place in ipairs(Known.PLACES) do
+		if db.knownPlaces[place] == nil then db.knownPlaces[place] = true end
+	end
+	db.knownColors = type(db.knownColors) == "table" and db.knownColors or {}
+	for state, c in pairs(Known.COLORS) do
+		if type(db.knownColors[state]) ~= "table" then db.knownColors[state] = { c[1], c[2], c[3], c[4] } end
+	end
 	-- the player's style (Settings > Appearance) recolours C before any frame is built
 	pcall(function() local UI = _G.LibStub("BencepoUI-1.0") UI:ApplyStyle(C, db.style, UI:Look(db)) end)
 	-- itemID -> "known": settled tooltip verdicts. Version 2: random suffix items were cached
@@ -4244,8 +4695,16 @@ function handlers.ADDON_LOADED(name)
 	if UI and UI.AHMovable then pcall(UI.AHMovable, UI, db, "ahPos") end
 	local ok, err = pcall(RegisterSettings)
 	if not ok then Print(err) end
+	ok, err = pcall(Known.Hook)
+	if not ok then Print(err) end
 	if events then events:UnregisterEvent("ADDON_LOADED") end
 end
+
+-- every addon is loaded now: Baganator, if it is there, gets the tint as well
+function handlers.PLAYER_LOGIN()
+	if db then pcall(Known.Baganator) end
+end
+handlers.PLAYER_LEVEL_UP = Known.Reset
 
 function handlers.AUCTION_HOUSE_SHOW()
 	ahOpen = true
