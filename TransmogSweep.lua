@@ -985,12 +985,17 @@ local Sets = { on = false, pieces = {}, offers = {}, summaries = {}, open = {}, 
 	itemSet = {}, fallback = {}, fbSets = {}, count = 0 }
 
 -- All sets of the game, read once per session. nil: this client has none.
+-- An empty answer is asked again after a while: the client may load its set data late.
+-- Sets.apiCount: what GetAllSets returned last (nil: no such call).
 function Sets.List()
-	if Sets.all ~= nil then return Sets.all or nil end
+	if Sets.all then return Sets.all end
+	if Sets.all == false and GetTime() - (Sets.allAt or 0) < 30 then return nil end
 	local TS = C_TransmogSets
 	local ok, all = false, nil
 	if TS and TS.GetAllSets then ok, all = pcall(TS.GetAllSets) end
+	Sets.apiCount = ok and type(all) == "table" and #all or nil
 	Sets.all = (ok and type(all) == "table" and all[1]) and all or false
+	Sets.allAt = GetTime()
 	return Sets.all or nil
 end
 
@@ -1000,7 +1005,8 @@ function Sets.Pieces(setID)
 	local p = Sets.pieces[setID]
 	if p then return p end
 	local ok, list = pcall(C_TransmogSets.GetSetPrimaryAppearances, setID)
-	if not ok or type(list) ~= "table" then return nil end
+	-- nothing cached for an empty answer: the set's data may still be loading
+	if not ok or type(list) ~= "table" or not list[1] then return nil end
 	p = {}
 	for _, a in ipairs(list) do
 		local source = a.appearanceID
@@ -1064,10 +1070,12 @@ function Sets.Fallback()
 	local list = Sets.fallback
 	wipe(list)
 	local seen = {}
+	Sets.fbItems = 0
 	local mogItems = mode == "mog" and items or store.mog.items
 	for _, e in pairs(mogItems or {}) do
 		local sid = e.visual and Sets.ItemSet(e.id)
 		if sid then
+			Sets.fbItems = Sets.fbItems + 1
 			local key = "i" .. sid
 			local set = seen[key]
 			if not set then
@@ -1138,25 +1146,81 @@ function Sets.Better(a, b)
 end
 
 -- The view of the sets: one row per set, its pieces under it when opened.
-function Sets.BuildView()
-	local all = Sets.List()
-	local sets = all or Sets.Fallback()
-	Sets.partial = not all
-	Sets.Offers()
+-- Sets.stats: what the last build saw and why sets were left out (/ts sets prints it).
+function Sets.Filter(sets, stats)
 	local search = (db.search or ""):lower()
 	local maxPrice = (db.maxGold or 0) * 10000
 	local shown = Sets.shown
 	wipe(shown)
 	for _, set in ipairs(sets) do
-		if (db.setsAllClasses or Sets.ForMyClass(set))
-			and (search == "" or ((set.name or "") .. " " .. (set.label or "")):lower():find(search, 1, true)) then
+		if not (db.setsAllClasses or Sets.ForMyClass(set)) then
+			stats.class = stats.class + 1
+		elseif search ~= "" and not ((set.name or "") .. " " .. (set.label or "")):lower():find(search, 1, true) then
+			stats.filter = stats.filter + 1
+		else
 			local sum = Sets.Summary(set)
-			if sum and sum.missing > 0 and (sum.onAH > 0 or db.setsNoAH)
-				and (maxPrice <= 0 or sum.cost <= maxPrice) then
+			if sum then stats.withPieces = stats.withPieces + 1 end
+			if not sum then
+				stats.noPieces = stats.noPieces + 1
+			elseif sum.missing == 0 then
+				stats.complete = stats.complete + 1
+			elseif sum.onAH == 0 and not db.setsNoAH then
+				stats.noAH = stats.noAH + 1
+			elseif maxPrice > 0 and sum.cost > maxPrice then
+				stats.filter = stats.filter + 1
+			else
 				shown[#shown + 1] = sum
 			end
 		end
 	end
+end
+
+function Sets.BuildView()
+	local stats = Sets.stats or {}
+	Sets.stats = stats
+	stats.class, stats.filter, stats.noPieces, stats.complete, stats.noAH, stats.withPieces = 0, 0, 0, 0, 0, 0
+	Sets.Offers()
+	Sets.fbItems = nil
+	local all = Sets.List()
+	stats.api, stats.fallback, stats.apiEmpty = Sets.apiCount, nil, 0
+	Sets.partial = false
+	if all then
+		Sets.Filter(all, stats)
+		-- the client lists sets but cannot fill a single one it was asked about: item sets instead
+		if stats.withPieces > 0 or stats.noPieces == 0 then return Sets.Rows() end
+		stats.apiEmpty = stats.noPieces
+	end
+	local fb = Sets.Fallback()
+	Sets.partial = true
+	stats.fallback = #fb
+	stats.class, stats.filter, stats.noPieces, stats.complete, stats.noAH = 0, 0, 0, 0, 0
+	Sets.Filter(fb, stats)
+	Sets.Rows()
+end
+
+-- /ts sets: one line on where the sets come from and why sets were left out.
+function Sets.Debug()
+	if Sets.on and mode == "mog" then wipe(view) Sets.BuildView() else
+		local keep = {}
+		for i, x in ipairs(view) do keep[i] = x end
+		Sets.BuildView()
+		wipe(view)
+		for i, x in ipairs(keep) do view[i] = x end
+	end
+	local st = Sets.stats
+	local mogItems = mode == "mog" and items or store.mog.items or {}
+	local n = 0
+	for _ in pairs(mogItems) do n = n + 1 end
+	Print(("sets: GetAllSets %s%s · item sets %s (%s scanned items with a set ID) · shown %d · left out: other class %d, "
+		.. "nothing missing %d, nothing on sale %d, search/max gold %d · scan %d items"):format(
+		st.api and tostring(st.api) or "n/a", st.apiEmpty > 0 and (" (" .. st.apiEmpty .. " without pieces)") or "",
+		st.fallback and tostring(st.fallback) or "not used", Sets.fbItems and tostring(Sets.fbItems) or "-", Sets.count,
+		st.class, st.complete, st.noAH, st.filter, n))
+end
+
+-- The rows of the Sets view: the sets shown, sorted, each with its pieces when opened.
+function Sets.Rows()
+	local shown = Sets.shown
 	tsort(shown, Sets.Better)
 	Sets.count = #shown
 	for _, sum in ipairs(shown) do
@@ -2515,13 +2579,15 @@ local function RedrawChrome()
 		ui.info:SetText(store[mode].noScan)
 	elseif dataAt and Sets.on then
 		ui.info:SetText(L["%d sets listed · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
-			.. (Sets.partial and ("  |cffff8040" .. L["Item sets from the scan only: the missing count may be incomplete."] .. "|r") or ""))
+			.. (Sets.partial and ("  |cffff8040" .. L["No set data in this client: item sets of the scanned items, the missing count may be incomplete."] .. "|r") or ""))
 	elseif dataAt then
 		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
-	ui.empty:SetText(Sets.on and L["No set with missing pieces on sale with these filters."]
+	ui.empty:SetText(Sets.on and (Sets.partial and (Sets.stats and Sets.stats.fallback or 0) == 0
+			and L["No set data in this client, and no scanned item belongs to an item set."]
+			or L["No set with missing pieces on sale with these filters."])
 		or recipes and L["No recipe left to learn with these filters."] or L["Nothing left to collect with these filters."])
 	ui.empty:SetShown(dataAt ~= nil and #view == 0 and not scan.active)
 	local slotText
@@ -2561,10 +2627,12 @@ local function RedrawChrome()
 	ui.modePet:SetOn(pets)
 	ui.modeSet:SetOn(sets)
 	local locked = scan.active or buy.state == "buying"
-	ui.modeMog:SetEnabled(not locked or mog)
+	-- Appearances and Sets share the appearance scan: they switch during it
+	local shared = mode == "mog" and buy.state ~= "buying"
+	ui.modeMog:SetEnabled(not locked or mog or shared)
 	ui.modeRecipe:SetEnabled(not locked or recipes)
 	ui.modePet:SetEnabled(not locked or pets)
-	ui.modeSet:SetEnabled(not locked or sets)
+	ui.modeSet:SetEnabled(not locked or sets or shared)
 	UpdateScanButton()
 	UpdateBuyButton()
 end
@@ -2598,7 +2666,8 @@ end
 
 -- The four list buttons: "mog", "recipe", "pet" or "set" (the Sets view on the appearance scan).
 function Sets.Pick(m)
-	if scan.active or buy.state == "buying" then return end
+	if buy.state == "buying" then return end
+	if scan.active and not (mode == "mog" and (m == "mog" or m == "set")) then return end
 	local want = m == "set"
 	if want == Sets.on and mode == (want and "mog" or m) then return end
 	SetMode(want and "mog" or m)
@@ -3273,19 +3342,20 @@ local function BuildUI()
 		local t = CreateFrame("Button", nil, list, "BackdropTemplate")
 		t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		Flat(t, C.panel, C.line)
+		-- tight: icon, up to two lines of name and the price in 88 pixels (four rows in the window)
 		t.icon = t:CreateTexture(nil, "ARTWORK")
-		t.icon:SetSize(44, 44)
-		t.icon:SetPoint("TOP", 0, -10)
+		t.icon:SetSize(36, 36)
+		t.icon:SetPoint("TOP", 0, -5)
 		t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 		t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -6)
-		t.name:SetPoint("LEFT", 6, 0)
-		t.name:SetPoint("RIGHT", -6, 0)
-		t.name:SetHeight(24)
-		t.name:SetJustifyV("TOP")
+		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -2)
+		t.name:SetPoint("LEFT", 4, 0)
+		t.name:SetPoint("RIGHT", -4, 0)
+		t.name:SetPoint("BOTTOM", 0, 17)
+		t.name:SetJustifyV("MIDDLE")
 		t.name:SetWordWrap(true)
 		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		t.price:SetPoint("BOTTOM", 0, 8)
+		t.price:SetPoint("BOTTOM", 0, 4)
 		t:SetScript("OnEnter", ui.rows[1]:GetScript("OnEnter"))
 		t:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		t:SetScript("OnClick", ui.rows[1]:GetScript("OnClick"))
@@ -3298,7 +3368,14 @@ local function BuildUI()
 		t.e = e
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
+		-- a name too long for two lines takes the smaller font (three lines) rather than being cut
+		t.name:SetFontObject("GameFontHighlightSmall")
 		ns.SetName(t.name, e)
+		local tiny = Global("GameFontHighlightExtraSmall") or Global("SystemFont_Tiny")
+		if tiny and t.name:IsTruncated() then
+			t.name:SetFontObject(tiny)
+			ns.SetName(t.name, e)
+		end
 		t.price:SetText(Money(e.price))
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
@@ -3308,7 +3385,7 @@ local function BuildUI()
 		for _, h in pairs(ui.headers) do h:SetShown(not on) end
 		if ui.headSep then ui.headSep:SetShown(not on) end
 		if not on then ApplyColumns() return end
-		local TW, TH, GAP = 118, 118, 8
+		local TW, TH, GAP = 112, 88, 4
 		local w, h = ui.list:GetWidth() - 24, ui.list:GetHeight() - 16
 		local cols = max(1, floor((w + GAP) / (TW + GAP)))
 		local tileRows = max(1, floor((h + GAP) / (TH + GAP)))
@@ -3581,7 +3658,10 @@ do
 	SLASH_TRANSMOGSWEEP1 = "/tsw"
 	SLASH_TRANSMOGSWEEP2 = "/transmogsweep"
 	SLASH_TRANSMOGSWEEP3 = "/ts"
-	SlashCmdList.TRANSMOGSWEEP = ns.ToggleSettings
+	SlashCmdList.TRANSMOGSWEEP = function(msg)
+		if type(msg) == "string" and msg:lower():match("^%s*sets%s*$") then return Sets.Debug() end
+		ns.ToggleSettings()
+	end
 
 	RegisterMinimap = function()
 		local LibStub = _G.LibStub
