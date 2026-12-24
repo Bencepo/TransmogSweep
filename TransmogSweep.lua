@@ -978,11 +978,12 @@ end
 ---------------------------------------------------------------------------
 -- Sets: transmog sets, how much of each is collected and what completing it costs.
 -- One local for the main chunk. The view (Sets.on) shows sets instead of single appearances; it
--- uses the appearance scan, so the list underneath stays "mog". Sets come from C_TransmogSets;
--- a client without them gets item sets from the scanned items' set IDs (Sets.partial: the game
--- cannot list all pieces of an item set, so the missing count may be incomplete).
-local Sets = { on = false, pieces = {}, offers = {}, summaries = {}, open = {}, shown = {},
-	itemSet = {}, fallback = {}, fbSets = {}, count = 0 }
+-- uses the appearance scan, so the list underneath stays "mog". Sets are the game's item sets and
+-- name sets, read from the collection (see Sets.Group); C_TransmogSets only counts with real data.
+-- Sets.partial: no collection data, the sets come from the scanned items only.
+local Sets = { on = false, pieces = {}, offers = {}, summaries = {}, open = {}, shown = {}, count = 0, none = {},
+	coll = {}, info = {}, words = {}, made = {}, itemSets = {}, nameSets = {}, combined = {}, withSet = 0,
+	load = { visuals = {}, vi = 0, queue = {}, qi = 0, retry = {}, round = 0, total = 0, failed = 0 } }
 
 -- All sets of the game, read once per session. nil: this client has none.
 -- An empty answer is asked again after a while: the client may load its set data late.
@@ -1044,60 +1045,394 @@ function Sets.Offers()
 end
 
 -- A piece is collected when its look is known through any item (as the game's set list counts).
+-- A slot of a name set can hold several items (piece.alts): collected when any of them is.
 function Sets.PieceKnown(piece)
 	if SourceKnown(piece.source) then return true end
-	if not piece.visual then return false end
-	return VisualKnown({ source = piece.source, visual = piece.visual })
+	if piece.visual and VisualKnown({ source = piece.source, visual = piece.visual }) then return true end
+	for _, a in ipairs(piece.alts or Sets.none) do
+		if Sets.PieceKnown(a) then return true end
+	end
+	return false
 end
 
 -- Bought and not learned yet (Hide what I bought keeps the same marks).
 function Sets.PieceBought(piece)
-	return (db.bought[piece.source] or (piece.visual and db.bought["v" .. piece.visual])) and true or false
+	if db.bought[piece.source] or (piece.visual and db.bought["v" .. piece.visual]) then return true end
+	for _, a in ipairs(piece.alts or Sets.none) do
+		if Sets.PieceBought(a) then return true end
+	end
+	return false
 end
 
--- The set ID of an item (fallback), cached; nil while its data is still loading.
-function Sets.ItemSet(itemID)
-	local c = Sets.itemSet[itemID]
-	if c ~= nil then return c or nil end
-	local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, setID = GetItemInfo(itemID)
-	if not name then return nil end
-	Sets.itemSet[itemID] = (setID and setID > 0) and setID or false
-	return Sets.itemSet[itemID] or nil
+-- The cheapest offer for a piece (of any of its items in a name set).
+function Sets.PieceOffer(piece)
+	local best = piece.visual and Sets.offers[piece.visual] or nil
+	for _, a in ipairs(piece.alts or Sets.none) do
+		local o = a.visual and Sets.offers[a.visual]
+		if o and (not best or viewScratch.Better(o, best)) then best = o end
+	end
+	return best
 end
 
--- Item sets (fallback): the sets of the scanned items, each with the looks seen in the scan.
-function Sets.Fallback()
-	local list = Sets.fallback
-	wipe(list)
-	local seen = {}
-	Sets.fbItems = 0
-	local mogItems = mode == "mog" and items or store.mog.items
-	for _, e in pairs(mogItems or {}) do
-		local sid = e.visual and Sets.ItemSet(e.id)
-		if sid then
-			Sets.fbItems = Sets.fbItems + 1
-			local key = "i" .. sid
-			local set = seen[key]
-			if not set then
-				set = Sets.fbSets[key] or { setID = key, classMask = 0 }
-				Sets.fbSets[key] = set
-				local okN, n = pcall(C_Item.GetItemSetInfo, sid)
-				set.name = okN and type(n) == "string" and n ~= "" and n or L["Item set %d"]:format(sid)
-				set.fits = false
-				seen[key] = set
-				Sets.pieces[key] = {}
-				list[#list + 1] = set
-			end
-			local pieces = Sets.pieces[key]
-			local dup = false
-			for _, piece in ipairs(pieces) do
-				if piece.visual == e.visual then dup = true break end
-			end
-			if not dup then pieces[#pieces + 1] = { source = e.source, visual = e.visual, itemID = e.id } end
-			if not set.fits and ClassFits(e) then set.fits = true end
+---------------------------------------------------------------------------
+-- Item sets and name sets from the collection (#26). Forever's C_TransmogSets lists next to no
+-- sets (one cosmetic set, Dec 2026), so the sets are built in game: every armour appearance of
+-- the collection plus the scanned items, each item's set ID (16th return of GetItemInfo) groups
+-- the game's item sets; gear without a set ID groups by name stem ("Hero's Helm", "Hero's Boots").
+-- Item names load in the background in small chunks and are kept across sessions (db.setItems).
+
+Sets.MIN_API = 10 -- game sets (GetAllSets) count only from this many with pieces
+Sets.MIN_SLOTS = 3 -- armour slots (cloak not counted) a name set needs
+Sets.CATS = { 1, 2, 3, 4, 7, 8, 9, 10, 11 } -- Enum.TransmogCollectionType head .. feet, no shirt or tabard
+Sets.SLOT = { INVTYPE_HEAD = "head", INVTYPE_SHOULDER = "shoulder", INVTYPE_CLOAK = "back", INVTYPE_CHEST = "chest",
+	INVTYPE_ROBE = "chest", INVTYPE_WRIST = "wrist", INVTYPE_HAND = "hands", INVTYPE_WAIST = "waist",
+	INVTYPE_LEGS = "legs", INVTYPE_FEET = "feet" }
+Sets.ORDER = { head = 1, shoulder = 2, back = 3, chest = 4, wrist = 5, hands = 6, waist = 7, legs = 8, feet = 9 }
+Sets.TYPE = { "cloth", "leather", "mail", "plate" } -- armour subclass 1-4
+Sets.WORDS = {
+	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,"
+		.. "headband,headpiece,headdress,headguard,hat,skullcap,bandana,barbute",
+	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion",
+	back = "cloak,cape,drape,shroud,mantle",
+	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,"
+		.. "raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine",
+	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards",
+	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands",
+	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band",
+	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps",
+	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots",
+}
+Sets.MATERIAL = { cloth = true, silk = true, leather = true, mail = true, chain = true, scale = true, plate = true }
+Sets.GENERIC = { heavy = true, light = true, fine = true, sturdy = true, rough = true, simple = true, thick = true,
+	worn = true, old = true, of = true, the = true }
+-- random suffixes ("of the Bear"): cut before the stem is read
+Sets.SUFFIX = { "bear", "boar", "eagle", "falcon", "gorilla", "monkey", "owl", "tiger", "whale", "wolf", "sorcerer",
+	"soldier", "elder", "invoker", "physician", "knight", "champion", "beast", "wild", "vision", "moon", "sun" }
+Sets.SUFFIX_OF = { "agility", "intellect", "spirit", "stamina", "strength", "power", "healing", "defense", "blocking",
+	"concentration", "eluding", "marksmanship", "regeneration", "sorcery", "striking", "shadow resistance",
+	"fire resistance", "frost resistance", "nature resistance", "arcane resistance", "shadow wrath", "fiery wrath",
+	"frozen wrath", "nature's wrath", "arcane wrath", "holy wrath" }
+
+-- The slot words of a slot, longest first, read once.
+function Sets.Words(slot)
+	local w = Sets.words[slot]
+	if w then return w end
+	w = {}
+	for word in Sets.WORDS[slot]:gmatch("[^,]+") do w[#w + 1] = word end
+	tsort(w, function(a, b) return #a > #b end)
+	Sets.words[slot] = w
+	return w
+end
+
+-- The name stem of an item: lower-case key and the stem as written; nil when the name has no slot
+-- word, or the stem is too short or only generic words ("Heavy", "Fine").
+function Sets.Stem(name, slot)
+	local low = name:lower()
+	local cut = #low
+	for _, s in ipairs(Sets.SUFFIX) do
+		local suf = " of the " .. s
+		if low:sub(-#suf) == suf then cut = #low - #suf break end
+	end
+	if cut == #low then
+		for _, s in ipairs(Sets.SUFFIX_OF) do
+			local suf = " of " .. s
+			if low:sub(-#suf) == suf then cut = #low - #suf break end
 		end
 	end
-	return list
+	low, name = low:sub(1, cut), name:sub(1, cut)
+	local a, b
+	for _, w in ipairs(Sets.Words(slot)) do
+		if #low > #w + 1 and low:sub(-#w - 1) == " " .. w then
+			a, b = 1, #low - #w - 1
+			local last = low:sub(a, b):match("(%S+)%s*$")
+			if last and Sets.MATERIAL[last] then b = b - #last - 1 end
+			break
+		elseif low:sub(1, #w + 4) == w .. " of " then
+			a, b = #w + 2, #low -- "Belt of Might": "of Might"
+			break
+		end
+	end
+	if not a or b < a then return nil end
+	local key = low:sub(a, b):match("^%s*(.-)%s*$")
+	if #key:gsub("%A", "") < 3 then return nil end
+	local real = false
+	for word in key:gmatch("%S+") do
+		if not Sets.GENERIC[word] and not Sets.MATERIAL[word] then real = true break end
+	end
+	if not real then return nil end
+	return key, name:sub(a, b):match("^%s*(.-)%s*$")
+end
+
+-- An armour item for the sets: slot and armour type from the item itself (no loading needed).
+-- true when it is new.
+function Sets.AddItem(itemID, source, visual)
+	if not itemID or Sets.coll[itemID] then return false end
+	local _, _, _, equip, _, classID, subID = GetItemInfoInstant(itemID)
+	local slot = Sets.SLOT[equip or ""]
+	if classID ~= 4 or not slot then
+		Sets.coll[itemID] = false
+		return false
+	end
+	local sub = slot == "back" and "back" or (subID and subID >= 1 and subID <= 4 and subID) or nil
+	if not sub then
+		Sets.coll[itemID] = false
+		return false
+	end
+	Sets.coll[itemID] = { itemID = itemID, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
+	local ld = Sets.load
+	ld.total = ld.total + 1
+	if not Sets.info[itemID] then ld.queue[#ld.queue + 1] = itemID end
+	Sets.groupDirty = true
+	return true
+end
+
+-- The items of one appearance of the collection.
+function Sets.AddVisual(visual)
+	local found = false
+	if TC.GetAllAppearanceSources then
+		local ok, list = pcall(TC.GetAllAppearanceSources, visual)
+		if ok and type(list) == "table" then
+			for _, source in ipairs(list) do
+				local okI, info = pcall(TC.GetSourceInfo, source)
+				if okI and type(info) == "table" and info.itemID then
+					found = true
+					Sets.AddItem(info.itemID, source, visual)
+				end
+			end
+		end
+	end
+	if not found and TC.GetAppearanceSources then
+		local ok, list = pcall(TC.GetAppearanceSources, visual)
+		if ok and type(list) == "table" then
+			for _, s in ipairs(list) do
+				if s.itemID and s.sourceID then Sets.AddItem(s.itemID, s.sourceID, visual) end
+			end
+		end
+	end
+end
+
+-- Name and set ID of an item, kept in db.setItems ("setID\tname", 0: no item set). false: not loaded yet.
+function Sets.ReadItem(itemID)
+	local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, setID = GetItemInfo(itemID)
+	if not name then
+		if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, itemID) end
+		return false
+	end
+	local sid = (type(setID) == "number" and setID > 0) and setID or 0
+	db.setItems[itemID] = sid .. "\t" .. name
+	Sets.info[itemID] = { sid, name }
+	Sets.groupDirty = true
+	return true
+end
+
+-- Starts reading the collection once per session (the cache from earlier sessions first).
+-- A client without the collection calls gets sets from the scanned items only (Sets.partial).
+function Sets.Load()
+	local ld = Sets.load
+	if ld.state == "none" and GetTime() - (ld.at or 0) > 30 then ld.state = nil end
+	if ld.state then return end
+	if not Sets.cacheRead then
+		Sets.cacheRead = true
+		for id, v in pairs(db.setItems) do
+			local sid, name = v:match("^(%d+)\t(.*)$")
+			if sid then Sets.info[id] = { tonumber(sid), name } end
+		end
+	end
+	wipe(ld.visuals)
+	if TC.GetCategoryAppearances then
+		for _, cat in ipairs(Sets.CATS) do
+			local ok, list = pcall(TC.GetCategoryAppearances, cat)
+			if ok and type(list) == "table" then
+				for _, a in ipairs(list) do
+					if a.visualID then ld.visuals[#ld.visuals + 1] = a.visualID end
+				end
+			end
+		end
+	end
+	Sets.partial = not ld.visuals[1]
+	ld.state, ld.at, ld.vi = Sets.partial and "none" or "walk", GetTime(), 0
+	Sets.Kick()
+end
+
+-- One step in the background: a chunk of appearances, then a chunk of items to load.
+-- Items the game has not sent are asked again in up to three more rounds.
+function Sets.Step()
+	local ld = Sets.load
+	ld.ticking = false
+	if ld.state == "walk" then
+		local stop = min(ld.vi + 50, #ld.visuals)
+		for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
+		ld.vi = stop
+		if stop >= #ld.visuals then ld.state = "items" end
+	elseif ld.qi < #ld.queue then
+		local stop = min(ld.qi + 25, #ld.queue)
+		for i = ld.qi + 1, stop do
+			local id = ld.queue[i]
+			if not Sets.info[id] and not Sets.ReadItem(id) then ld.retry[#ld.retry + 1] = id end
+		end
+		ld.qi = stop
+	elseif ld.retry[1] and ld.round < 3 then
+		ld.queue, ld.retry, ld.qi, ld.round = ld.retry, ld.queue, 0, ld.round + 1
+		wipe(ld.retry)
+		ld.ticking = true
+		C_Timer.After(3, Sets.Step)
+		return
+	end
+	local busy = Sets.Loading()
+	if not busy then
+		ld.failed = #ld.retry
+		if ld.state ~= "none" then ld.state = "done" end
+	end
+	-- the view follows every 2 s while reading, and once at the end
+	if not busy or GetTime() - (ld.shownAt or 0) > 2 then
+		ld.shownAt = GetTime()
+		if Sets.on and mode == "mog" and ui and ui:IsShown() and not buy.state then
+			dirty = true
+			Redraw()
+		end
+	end
+	if busy then Sets.Kick() end
+end
+
+-- Schedules the next step while there is something to read (never an idle timer).
+function Sets.Kick()
+	local ld = Sets.load
+	if ld.ticking or not Sets.Loading() then return end
+	ld.ticking = true
+	C_Timer.After(0.1, Sets.Step)
+end
+
+-- Still reading the collection or loading item names?
+function Sets.Loading()
+	local ld = Sets.load
+	return ld.state == "walk" or ld.qi < #ld.queue or (ld.retry[1] ~= nil and ld.round < 3)
+end
+
+-- Item sets (by set ID) and name sets (by stem and armour type; a cloak of the same stem joins
+-- every armour type) from all items read so far.
+function Sets.Group()
+	Sets.groupDirty = false
+	local bySet, byStem, cloaks = {}, {}, {}
+	Sets.withSet = 0
+	for id, it in pairs(Sets.coll) do
+		local info = it and Sets.info[id]
+		if info then
+			local piece = { itemID = id, source = it.source, visual = it.visual, slot = it.slot, inv = it.inv, sub = it.sub }
+			if info[1] > 0 then
+				Sets.withSet = Sets.withSet + 1
+				local g = bySet[info[1]] or {}
+				bySet[info[1]] = g
+				g[#g + 1] = piece
+			else
+				local key, stem = Sets.Stem(info[2], it.slot)
+				if key and it.slot == "back" then
+					local list = cloaks[key] or {}
+					cloaks[key] = list
+					list[#list + 1] = piece
+				elseif key then
+					local gk = key .. "|" .. it.sub
+					local g = byStem[gk] or { key = key, stem = stem, sub = it.sub, slots = {}, n = 0 }
+					byStem[gk] = g
+					local list = g.slots[it.slot]
+					if not list then
+						list = {}
+						g.slots[it.slot], g.n = list, g.n + 1
+					end
+					list[#list + 1] = piece
+				end
+			end
+		end
+	end
+	local itemSets, nameSets = Sets.itemSets, Sets.nameSets
+	wipe(itemSets)
+	wipe(nameSets)
+	for sid, g in pairs(bySet) do
+		local pieces = Sets.Slot(g, true)
+		if pieces[2] then
+			local id = "i" .. sid
+			local set = Sets.made[id] or { setID = id, classMask = 0, game = true, label = L["game set"] }
+			Sets.made[id] = set
+			local okN, n = pcall(C_Item.GetItemSetInfo, sid)
+			set.name = okN and type(n) == "string" and n ~= "" and n or Sets.CommonStem(g) or L["Item set %d"]:format(sid)
+			set.fits = Sets.Fits(pieces)
+			Sets.pieces[id] = pieces
+			itemSets[#itemSets + 1] = set
+		end
+	end
+	for gk, g in pairs(byStem) do
+		if g.n >= Sets.MIN_SLOTS then
+			local all = {}
+			for _, list in pairs(g.slots) do
+				for _, p in ipairs(list) do all[#all + 1] = p end
+			end
+			for _, p in ipairs(cloaks[g.key] or Sets.none) do all[#all + 1] = p end
+			local id = "n" .. gk
+			local set = Sets.made[id] or { setID = id, classMask = 0 }
+			Sets.made[id] = set
+			set.name = g.stem .. " (" .. L[Sets.TYPE[g.sub]] .. ")"
+			local pieces = Sets.Slot(all, false)
+			set.fits = Sets.Fits(pieces)
+			Sets.pieces[id] = pieces
+			nameSets[#nameSets + 1] = set
+		end
+	end
+end
+
+-- The pieces of a set in slot order. Item set: one piece per look. Name set: one piece per slot,
+-- the other items of that slot as its alts (collected when any is, the cheapest offered).
+function Sets.Slot(list, perLook)
+	tsort(list, function(a, b)
+		local x, y = Sets.ORDER[a.slot] or 99, Sets.ORDER[b.slot] or 99
+		if x ~= y then return x < y end
+		return a.itemID < b.itemID
+	end)
+	local pieces, last, seen = {}, nil, {}
+	for _, p in ipairs(list) do
+		p.alts = nil
+		if perLook then
+			if not (p.visual and seen[p.visual]) then
+				if p.visual then seen[p.visual] = true end
+				pieces[#pieces + 1] = p
+			end
+		elseif last and last.slot == p.slot then
+			if not (p.visual and seen[p.visual]) then
+				last.alts = last.alts or {}
+				last.alts[#last.alts + 1] = p
+			end
+		else
+			pieces[#pieces + 1] = p
+			last = p
+		end
+		if p.visual then seen[p.visual] = true end
+	end
+	return pieces
+end
+
+-- A set fits the class when one of its armour pieces does (cloaks fit everyone).
+function Sets.Fits(pieces)
+	local cloakOnly = true
+	for _, p in ipairs(pieces) do
+		if p.slot ~= "back" then
+			cloakOnly = false
+			if ClassFits({ source = p.source, class = 4, sub = p.sub, inv = p.inv }) then return true end
+		end
+	end
+	return cloakOnly
+end
+
+-- The name of an item set the game cannot name: the stem most of its pieces share.
+function Sets.CommonStem(g)
+	local count, best, bestN = {}, nil, 0
+	for _, p in ipairs(g) do
+		local info = Sets.info[p.itemID]
+		local key, stem
+		if info then key, stem = Sets.Stem(info[2], p.slot) end
+		if key then
+			count[key] = (count[key] or 0) + 1
+			if count[key] > bestN then best, bestN = stem, count[key] end
+		end
+	end
+	return best
 end
 
 -- One set: pieces in all, collected, and one row per piece not collected (its offer, or bought).
@@ -1122,7 +1457,7 @@ function Sets.Summary(set)
 			local m = s.rows[n] or { kind = "piece", s = s }
 			s.rows[n] = m
 			m.piece, m.bought = piece, Sets.PieceBought(piece)
-			local offer = not m.bought and piece.visual and Sets.offers[piece.visual] or nil
+			local offer = not m.bought and Sets.PieceOffer(piece) or nil
 			m.offer = offer
 			if m.bought then
 				s.bought = s.bought + 1
@@ -1136,7 +1471,15 @@ function Sets.Summary(set)
 	return s
 end
 
+-- A set of the game: from C_TransmogSets (number ID) or one of its item sets.
+function Sets.IsGame(set)
+	return type(set.setID) == "number" or set.game == true
+end
+
 function Sets.Better(a, b)
+	-- game sets (item sets) first, then the name sets
+	local ga, gb = Sets.IsGame(a.set), Sets.IsGame(b.set)
+	if ga ~= gb then return ga end
 	if db.setSort == "cost" and a.cost ~= b.cost then return a.cost < b.cost end
 	if a.missing ~= b.missing then return a.missing < b.missing end
 	if a.cost ~= b.cost then return a.cost < b.cost end
@@ -1180,21 +1523,28 @@ function Sets.BuildView()
 	Sets.stats = stats
 	stats.class, stats.filter, stats.noPieces, stats.complete, stats.noAH, stats.withPieces = 0, 0, 0, 0, 0, 0
 	Sets.Offers()
-	Sets.fbItems = nil
-	local all = Sets.List()
-	stats.api, stats.fallback, stats.apiEmpty = Sets.apiCount, nil, 0
-	Sets.partial = false
-	if all then
-		Sets.Filter(all, stats)
-		-- the client lists sets but cannot fill a single one it was asked about: item sets instead
-		if stats.withPieces > 0 or stats.noPieces == 0 then return Sets.Rows() end
-		stats.apiEmpty = stats.noPieces
+	Sets.Load()
+	-- the scanned items join the collection's (and are all there is without collection data)
+	local mogItems = mode == "mog" and items or store.mog.items
+	for _, e in pairs(mogItems or {}) do
+		if e.visual and e.source then Sets.AddItem(e.id, e.source, e.visual) end
 	end
-	local fb = Sets.Fallback()
-	Sets.partial = true
-	stats.fallback = #fb
-	stats.class, stats.filter, stats.noPieces, stats.complete, stats.noAH = 0, 0, 0, 0, 0
-	Sets.Filter(fb, stats)
+	Sets.Kick()
+	if Sets.groupDirty then Sets.Group() end
+	local list = Sets.combined
+	wipe(list)
+	local all = Sets.List()
+	stats.api, stats.apiPieces = Sets.apiCount, 0
+	for _, set in ipairs(all or Sets.none) do
+		if Sets.Pieces(set.setID) then stats.apiPieces = stats.apiPieces + 1 end
+	end
+	stats.apiUsed = stats.apiPieces >= Sets.MIN_API
+	if stats.apiUsed then
+		for _, set in ipairs(all or Sets.none) do list[#list + 1] = set end
+	end
+	for _, set in ipairs(Sets.itemSets) do list[#list + 1] = set end
+	for _, set in ipairs(Sets.nameSets) do list[#list + 1] = set end
+	Sets.Filter(list, stats)
 	Sets.Rows()
 end
 
@@ -1207,14 +1557,20 @@ function Sets.Debug()
 		wipe(view)
 		for i, x in ipairs(keep) do view[i] = x end
 	end
-	local st = Sets.stats
+	local st, ld = Sets.stats, Sets.load
 	local mogItems = mode == "mog" and items or store.mog.items or {}
-	local n = 0
+	local n, read = 0, 0
 	for _ in pairs(mogItems) do n = n + 1 end
-	Print(("sets: GetAllSets %s%s · item sets %s (%s scanned items with a set ID) · shown %d · left out: other class %d, "
-		.. "nothing missing %d, nothing on sale %d, search/max gold %d · scan %d items"):format(
-		st.api and tostring(st.api) or "n/a", st.apiEmpty > 0 and (" (" .. st.apiEmpty .. " without pieces)") or "",
-		st.fallback and tostring(st.fallback) or "not used", Sets.fbItems and tostring(Sets.fbItems) or "-", Sets.count,
+	for id, it in pairs(Sets.coll) do
+		if it and Sets.info[id] then read = read + 1 end
+	end
+	local coll = ld.state == "none" and "no collection data (scan only)" or Sets.Loading() and "reading"
+		or ("%d looks"):format(#ld.visuals)
+	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, "
+		.. "no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, "
+		.. "nothing on sale %d, search/max gold %d · scan %d items"):format(
+		st.api and tostring(st.api) or "n/a", st.apiPieces, st.apiUsed and "used" or "not used", coll, ld.total, read,
+		Sets.withSet, ld.failed, #Sets.itemSets, #Sets.nameSets, Sets.count,
 		st.class, st.complete, st.noAH, st.filter, n))
 end
 
@@ -2579,14 +2935,17 @@ local function RedrawChrome()
 		ui.info:SetText(store[mode].noScan)
 	elseif dataAt and Sets.on then
 		ui.info:SetText(L["%d sets listed · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
-			.. (Sets.partial and ("  |cffff8040" .. L["No set data in this client: item sets of the scanned items, the missing count may be incomplete."] .. "|r") or ""))
+			.. (Sets.Loading() and ("  |cffa38fb8" .. L["Reading the collection for sets..."] .. "|r")
+				or Sets.partial and ("  |cffff8040" .. L["No collection data: sets from the scanned items only, the missing count may be incomplete."] .. "|r")
+				or ""))
 	elseif dataAt then
 		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
-	ui.empty:SetText(Sets.on and (Sets.partial and (Sets.stats and Sets.stats.fallback or 0) == 0
-			and L["No set data in this client, and no scanned item belongs to an item set."]
+	ui.empty:SetText(Sets.on and (Sets.Loading() and L["Reading the collection for sets..."]
+			or (#Sets.itemSets + #Sets.nameSets == 0 and not (Sets.stats and Sets.stats.apiUsed))
+			and L["No item set and no name set found in the collection or the scan."]
 			or L["No set with missing pieces on sale with these filters."])
 		or recipes and L["No recipe left to learn with these filters."] or L["Nothing left to collect with these filters."])
 	ui.empty:SetShown(dataAt ~= nil and #view == 0 and not scan.active)
@@ -2720,7 +3079,12 @@ function Sets.Tip(row, x)
 		GameTooltip:AddLine(L["Missing: %d, on sale: %d"]:format(x.missing, x.onAH), 0.8, 0.8, 0.8)
 		if x.bought > 0 then GameTooltip:AddLine(L["Bought, not learned yet: %d"]:format(x.bought), 0.64, 0.56, 0.72) end
 		if x.cost > 0 then GameTooltip:AddLine(L["To complete what is on sale: %s"]:format(Money(x.cost)), 1, 1, 1) end
-		if Sets.partial then GameTooltip:AddLine(L["Item set from the scan: the missing count may be incomplete."], 1, 0.5, 0.25, true) end
+		if x.set.game then
+			GameTooltip:AddLine(L["The game's item set: its armour pieces (rings, trinkets and weapons are not counted)."], 0.8, 0.8, 0.8, true)
+		elseif not Sets.IsGame(x.set) then
+			GameTooltip:AddLine(L["Set by name: armour of one type whose names share this stem, a cloak of the same name joins."], 0.8, 0.8, 0.8, true)
+		end
+		if Sets.partial then GameTooltip:AddLine(L["No collection data: sets from the scanned items only, the missing count may be incomplete."], 1, 0.5, 0.25, true) end
 		GameTooltip:AddLine(L["Click: show or hide the pieces"], 0.55, 0.59, 0.65)
 	else
 		local e = x.offer
@@ -3814,6 +4178,7 @@ function handlers.ADDON_LOADED(name)
 	end
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
+	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
 	db.minimap = db.minimap or {}
 	-- the player's style (Settings > Appearance) recolours C before any frame is built
 	pcall(function() local UI = _G.LibStub("BencepoUI-1.0") UI:ApplyStyle(C, db.style, UI:Look(db)) end)
