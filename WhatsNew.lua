@@ -48,6 +48,9 @@ ns.WhatsNew = {
 	{ 1, "Shared toolkit updated to BencepoUI 30 (a confirm dialog in the popup look, for ProfCD's questions later; Edit Mode panels can be redrawn by the addon); no visible change here." },
 	{ 1, "Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change." },
 	{ "h", "Fixes" },
+	{ 1, "Sets: sorting by a column now sorts every row by it, in both directions: To complete by the actual cost (sets under 1 gold no longer come after the 1000 gold ones; sets with nothing on sale last), Missing, Set, Collected and Auction house as well. Click a header again to reverse it." },
+	{ 1, "Sets: the scan's status and the summary under the list each keep one line and no longer lie on top of each other; a text too long for its room gets a slightly smaller font instead of being cut." },
+	{ 1, "Sets: the sets of the last Appearances scan show right away; before, their items waited until the whole collection was read, so the view stayed empty and looked as if it needed a scan of its own. While the collection is still read, the list says how far it is and that the Appearances scan is used, no new scan needed." },
 	{ 1, "Sets: switch between Appearances and Sets even while the appearance scan is still running; both use the same scan. Set data that comes in late is picked up. /ts sets prints where the sets come from and why sets were left out." },
 	{ 1, "Gallery (Appearances and Collectibles): the tiles size themselves so that exactly four rows fill the list, with no empty space below. Smaller icon and padding; names take at most two lines, a smaller font before a third and are never cut off; the price stays on one line." },
 	{ 1, "Fix: the window stayed empty after the Sets view came in (Lua error when building the window)." },
@@ -62,4 +65,4 @@ ns.WhatsNew = {
 	{ 1, "Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload." },
 	{ 1, "Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet." },
 }
-ns.WhatsNewSum = "8895e485"
+ns.WhatsNewSum = "bdb4ff93"

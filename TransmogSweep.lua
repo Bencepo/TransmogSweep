@@ -59,7 +59,8 @@ local defaults = {
 	setsView = false,    -- the Sets view instead of the appearances (it uses the appearance scan)
 	setsAllClasses = false, -- Sets: also the sets of other classes
 	setsNoAH = false,    -- Sets: also sets with no missing piece on the auction house
-	setSort = "near",    -- Sets: "near" fewest missing pieces first, "cost" cheapest to complete first
+	setSort = "near",    -- Sets: the column sorted by: "near" (Missing), "cost" (To complete), "name", "slot" (Collected), "type" (Auction house)
+	setDesc = false,     -- Sets: that column in descending order
 	knownOn = true,      -- tint known items at merchants, in bags, bank, mail and guild bank
 	knownTick = true,    -- a tick on known items as well
 }
@@ -149,7 +150,26 @@ end
 local Redraw, UpdateBuyButton
 local function SetStatus(msg)
 	statusText = msg or ""
-	if ui then ui.status:SetText(statusText) end
+	if ui then
+		ui.status:SetText(statusText)
+		ns.FitLine(ui.status)
+	end
+end
+
+-- A one-line text that must not be cut: back to its own font size, then one point smaller at a
+-- time (not under 8) while it is wider than its room. The text itself is never shortened.
+function ns.FitLine(fs)
+	local font, size, flags = fs:GetFont()
+	if not font then return end
+	fs.fitBase = fs.fitBase or size
+	size = fs.fitBase
+	fs:SetFont(font, size, flags)
+	local room = fs:GetWidth()
+	if not room or room <= 0 then return end
+	while size > 8 and fs:GetStringWidth() > room do
+		size = size - 1
+		fs:SetFont(font, size, flags)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -1332,7 +1352,7 @@ end
 -- name sets, read from the collection (see Sets.Group); C_TransmogSets only counts with real data.
 -- Sets.partial: no collection data, the sets come from the scanned items only.
 local Sets = { on = false, pieces = {}, offers = {}, summaries = {}, open = {}, shown = {}, count = 0, none = {},
-	coll = {}, info = {}, words = {}, made = {}, itemSets = {}, nameSets = {}, combined = {}, withSet = 0,
+	coll = {}, info = {}, tried = {}, words = {}, made = {}, itemSets = {}, nameSets = {}, combined = {}, withSet = 0,
 	load = { visuals = {}, vi = 0, queue = {}, qi = 0, retry = {}, round = 0, total = 0, failed = 0 } }
 
 -- All sets of the game, read once per session. nil: this client has none.
@@ -1658,6 +1678,13 @@ function Sets.Loading()
 	return ld.state == "walk" or ld.qi < #ld.queue or (ld.retry[1] ~= nil and ld.round < 3)
 end
 
+-- How far the reading is, 0-99: the walk through the looks is the first half, the item names the second.
+function Sets.Progress()
+	local ld = Sets.load
+	if ld.state == "walk" then return floor(ld.vi / max(1, #ld.visuals) * 50) end
+	return min(99, 50 + floor(ld.qi / max(1, #ld.queue) * 50))
+end
+
 -- Item sets (by set ID) and name sets (by stem and armour type; a cloak of the same stem joins
 -- every armour type) from all items read so far.
 function Sets.Group()
@@ -1826,11 +1853,36 @@ function Sets.IsGame(set)
 	return type(set.setID) == "number" or set.game == true
 end
 
+-- The column the Sets view is sorted by (a header key) and whether it runs downwards.
+-- db.setSort keeps "near" and "cost" from before for Missing and To complete.
+Sets.SORT_KEY = { near = "count", cost = "price", name = "name", slot = "slot", type = "type" }
+Sets.SORT_SAVE = { count = "near", price = "cost", name = "name", slot = "slot", type = "type" }
+function Sets.SortKey()
+	return Sets.SORT_KEY[db.setSort] or "count", db.setDesc and true or false
+end
+
+-- The value of a set in a column: numbers (copper, pieces) and the name in lower case.
+-- To complete: a set with nothing on sale has no cost and goes last either way (math.huge).
+function Sets.SortValue(x, key)
+	if key == "price" then return x.cost > 0 and x.cost or math.huge end
+	if key == "name" then return (x.set.name or ""):lower() end
+	if key == "slot" then return x.total > 0 and x.have / x.total or 0 end
+	if key == "type" then return x.onAH end
+	return x.missing
+end
+
+-- The sorted column decides for every row, ascending or descending; ties: game sets (item
+-- sets) before name sets, fewest missing, cheapest, name.
 function Sets.Better(a, b)
-	-- game sets (item sets) first, then the name sets
+	local key, desc = Sets.SortKey()
+	local va, vb = Sets.SortValue(a, key), Sets.SortValue(b, key)
+	if va ~= vb then
+		if key == "price" and (va == math.huge or vb == math.huge) then return vb == math.huge end
+		if desc then return va > vb end
+		return va < vb
+	end
 	local ga, gb = Sets.IsGame(a.set), Sets.IsGame(b.set)
 	if ga ~= gb then return ga end
-	if db.setSort == "cost" and a.cost ~= b.cost then return a.cost < b.cost end
 	if a.missing ~= b.missing then return a.missing < b.missing end
 	if a.cost ~= b.cost then return a.cost < b.cost end
 	local x, y = a.set.name or "", b.set.name or ""
@@ -1874,10 +1926,19 @@ function Sets.BuildView()
 	stats.class, stats.filter, stats.noPieces, stats.complete, stats.noAH, stats.withPieces = 0, 0, 0, 0, 0, 0
 	Sets.Offers()
 	Sets.Load()
-	-- the scanned items join the collection's (and are all there is without collection data)
+	-- the scanned items join the collection's (and are all there is without collection data).
+	-- Their names are read right away, not behind the walk through the collection: the game has
+	-- them from the scan, so the sets of the last appearance scan show at once (once per item).
 	local mogItems = mode == "mog" and items or store.mog.items
+	local tried = Sets.tried
 	for _, e in pairs(mogItems or {}) do
-		if e.visual and e.source then Sets.AddItem(e.id, e.source, e.visual) end
+		if e.visual and e.source then
+			Sets.AddItem(e.id, e.source, e.visual)
+			if Sets.coll[e.id] and not Sets.info[e.id] and not tried[e.id] then
+				tried[e.id] = true
+				Sets.ReadItem(e.id)
+			end
+		end
 	end
 	Sets.Kick()
 	if Sets.groupDirty then Sets.Group() end
@@ -3267,7 +3328,7 @@ local function RedrawChrome()
 	local s = db.sort
 	local sKey = s and s.key or (not s and "price")
 	local sDesc = s and s.desc
-	if Sets.on then sKey, sDesc = db.setSort == "cost" and "price" or "count", false end
+	if Sets.on then sKey, sDesc = Sets.SortKey() end
 	local heads = HEADS[Sets.on and "set" or mode]
 	for key, h in pairs(ui.headers) do
 		h.text = heads[key] or h.text
@@ -3284,16 +3345,21 @@ local function RedrawChrome()
 	if not dataAt and not scan.active then
 		ui.info:SetText(store[mode].noScan)
 	elseif dataAt and Sets.on then
-		ui.info:SetText(L["%d sets listed · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
-			.. (Sets.Loading() and ("  |cffa38fb8" .. L["Reading the collection for sets..."] .. "|r")
-				or Sets.partial and ("  |cffff8040" .. L["No collection data: sets from the scanned items only, the missing count may be incomplete."] .. "|r")
+		-- one line (the status line above it is the scan's): the long note on missing collection
+		-- data is in the Sets button's tooltip
+		ui.info:SetText(L["%d sets · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
+			.. (Sets.Loading() and (" · |cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
+				or Sets.partial and (" · |cffff8040" .. L["no collection data"] .. "|r")
 				or ""))
 	elseif dataAt then
 		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
 	else
 		ui.info:SetText("")
 	end
-	ui.empty:SetText(Sets.on and (Sets.Loading() and L["Reading the collection for sets..."]
+	ns.FitLine(ui.info)
+	ns.FitLine(ui.status)
+	ui.empty:SetText(Sets.on and (Sets.Loading() and (L["Reading the collection for sets (%d%%) …"]:format(Sets.Progress())
+				.. (dataAt and ("\n" .. L["Uses the appearance scan (%s): no new scan needed."]:format(Ago(dataAt))) or ""))
 			or (#Sets.itemSets + #Sets.nameSets == 0 and not (Sets.stats and Sets.stats.apiUsed))
 			and L["No item set and no name set found in the collection or the scan."]
 			or L["No set with missing pieces on sale with these filters."])
@@ -3876,7 +3942,14 @@ local function BuildUI()
 		h.text = text
 		h:SetScript("OnClick", function()
 			if Sets.on then
-				db.setSort = key == "price" and "cost" or "near"
+				-- Vendor and Level are empty in the Sets view
+				if not Sets.SORT_SAVE[key] then return end
+				local cur = Sets.SortKey()
+				if cur == key then
+					db.setDesc = not db.setDesc
+				else
+					db.setSort, db.setDesc = Sets.SORT_SAVE[key], key == "slot" or key == "type"
+				end
 				return Changed()
 			end
 			local s = db.sort or {}
@@ -4048,6 +4121,8 @@ local function BuildUI()
 	ui.status:SetPoint("RIGHT", ui.buy, "LEFT", -12, 0)
 	ui.status:SetTextColor(unpack(C.text))
 	ui.info:SetJustifyH("LEFT")
+	-- one line each, so the info never grows up into the status line (ns.FitLine keeps both whole)
+	ui.info:SetWordWrap(false)
 	ui.info:SetTextColor(unpack(C.muted))
 
 	-- the gallery: large icons with name and price; the rows' tooltip and clicks
