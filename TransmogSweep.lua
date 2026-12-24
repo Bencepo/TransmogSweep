@@ -900,7 +900,7 @@ end
 
 -- The game's item buttons in bags, bank, mail and guild bank all go through SetItemButtonQuality.
 function Known.OnQuality(button, _, item)
-	if not db or not button then return end
+	if not db or not button or Known.noTick[button] then return end -- Baganator buttons: its widget
 	local place = Known.Place(button)
 	if not place or place == "merchant" then return end
 	Known.Apply(button, item and Known.LinkOf(button, item, place), place)
@@ -933,6 +933,9 @@ function Known.BagUpdate(widget, details)
 	local button = Known.noTick[widget]
 	local link = type(details) == "table" and details.itemLink or nil
 	if not button or not db then return false end
+	-- the tint lives on the widget (anchored over the button), so Baganator hides it with the widget
+	-- when the slot changes or empties, e.g. after sorting (Ben, Dec 2026)
+	Known.Hide(button)
 	local place = "bags"
 	local f, depth = button, 0
 	while f and depth < 8 do
@@ -944,11 +947,20 @@ function Known.BagUpdate(widget, details)
 		f = f.GetParent and f:GetParent()
 		depth = depth + 1
 	end
-	Known.Apply(button, link, place)
-	if not (link and db.knownOn and db.knownPlaces[place] and db.knownTick) then return false end
+	if not (link and db.knownOn and db.knownPlaces[place]) then return false end
 	local state = Known.State(link)
-	if state == nil then return nil end
-	return state == "known"
+	if state == nil then
+		local n = (Known.tries[link] or 0) + 1
+		Known.tries[link] = n
+		if n <= 10 then Known.Later() end
+		return nil
+	end
+	Known.tries[link] = nil
+	if not state then return false end
+	local c = db.knownColors[state] or Known.COLORS[state]
+	widget.tint:SetVertexColor(c[1], c[2], c[3], c[4] or 0.5)
+	widget.tick:SetShown(state == "known" and db.knownTick and true or false)
+	return true
 end
 
 function Known.Baganator()
@@ -963,9 +975,15 @@ function Known.Baganator()
 	end, function(button)
 		local widget = CreateFrame("Frame", nil, button)
 		widget:SetSize(12, 12)
+		local icon = button.icon or button.Icon
+		local tint = widget:CreateTexture(nil, "ARTWORK")
+		if icon and icon.GetObjectType then tint:SetAllPoints(icon) else tint:SetAllPoints(button) end
+		tint:SetColorTexture(1, 1, 1, 1)
+		widget.tint = tint
 		local tex = widget:CreateTexture(nil, "OVERLAY")
 		tex:SetAllPoints()
 		tex:SetTexture(Known.ICONS .. "tick")
+		widget.tick = tex
 		Known.noTick[widget] = button -- widget -> its button
 		Known.noTick[button] = true
 		return widget
