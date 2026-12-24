@@ -5064,14 +5064,15 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
-		w:Tab("general")
-		sec = w:Section("recipes", L["Recipes"], 32, "book")
+		-- the General tab in two pages (BencepoUI 34, Ben's design A: a small switch inside the tab)
+		local genPages = w:Tab("general"):SubTabs({ { "known", L["Known items"], "bag" }, { "more", L["Sets & more"], "bell" } })
+		sec = genPages.more:Section("recipes", L["Recipes"], 32, "book")
 		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
 		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
 		-- (the section is the window's width: 470)
-		sec = w:Section("outside", L["Outside the auction house"], 200, "bag")
+		sec = genPages.known:Section("outside", L["Outside the auction house"], 200, "bag")
 		do
 			local MID = 235
 			local function Centre(b, y)
@@ -5208,7 +5209,7 @@ do
 		end
 
 		-- the set complete toast (sound pick and Test as in ProfCD's ready alert)
-		sec = w:Section("setdone", L["Sets"], 86, "bell")
+		sec = genPages.more:Section("setdone", L["Sets"], 86, "bell")
 		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
 			function() return db.setToast end, function(v) db.setToast = v and true or false end)
 		do
@@ -5221,7 +5222,7 @@ do
 			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
 		end
 
-		sec = w:Section("general", L["General"], 32, "gear")
+		sec = genPages.more:Section("general", L["General"], 32, "gear")
 		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 
