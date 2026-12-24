@@ -6,6 +6,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 
 ### New
 
+- VendorFloor's full scan as the base: when VendorFloor (new version) has made a full scan in this session, Appearances, Sets, Recipes and Collectibles are built from it instead of a search of their own, in the background a few hundred items per frame. A new full scan in VendorFloor rebuilds the list by itself ("Using VendorFloor's full scan of 14:32"); a list you switch to is built from it too. The line at the bottom names the source: VendorFloor scan or own scan. Without VendorFloor, or with a scan older than an hour, Scan searches the auction house itself as before; a click on Scan when the list already shows VendorFloor's scan searches anew. Buying is unchanged: each purchase checks the live auction first and needs its own click.
 - Settings in tabs (BencepoUI 33): List, Auction house, General and Look. A centred header with the logo next to the name, What's new, Report a bug and Website as round buttons, and Export and Import at the bottom. Sections inside a tab are always open; the window opens on the tab you used last; a tab taller than the screen scrolls.
 - Report a bug (round bug button in the settings header): a window with the link for a new issue and a report to copy: version, game client, language, the errors this addon caught (with how often) and its last steps. "Clear errors" empties the list.
 - When this addon causes a Lua error, a small message says so once per error and session (never in combat); a click opens the report.

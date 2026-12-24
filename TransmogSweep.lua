@@ -2166,15 +2166,21 @@ end
 -- the auction house's own item data (random suffixes).
 -- suffixLink: "item:ID::::::suffix" for random suffix items ("of the Bear"), whose base
 -- item ID can have no appearance of its own.
-local function SourceOf(key, info, suffixLink)
-	local visual, source = TC.GetItemInfo(key.itemID)
+-- link: the item link of VendorFloor's full scan (exact suffix), asked first when given.
+local function SourceOf(key, info, suffixLink, link)
+	local visual, source
+	if link then
+		visual, source = TC.GetItemInfo(link)
+		if source then return source, visual end
+	end
+	visual, source = TC.GetItemInfo(key.itemID)
 	if source then return source, visual end
 	if suffixLink then
 		visual, source = TC.GetItemInfo(suffixLink)
 		if source then return source, visual end
 	end
-	local link = info and info.appearanceLink
-	local id = link and tonumber(link:match("transmogappearance:(%d+)"))
+	local aLink = info and info.appearanceLink
+	local id = aLink and tonumber(aLink:match("transmogappearance:(%d+)"))
 	if id and id > 0 then
 		local ok, sInfo = pcall(TC.GetSourceInfo, id)
 		if ok and type(sInfo) == "table" and sInfo.itemID == key.itemID then return id, sInfo.visualID end
@@ -2198,7 +2204,8 @@ local function RecordPerItem(result)
 	elseif classID ~= RECIPE_CLASS or not MyProfessions()[subID] then
 		return true
 	end
-	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
+	-- a result of VendorFloor's scan carries its link: no auction house item data needed
+	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key) or (result.link and ns.VF.NO_INFO)
 	if not info then return false end
 	local name, link, q, _, req, _, _, _, _, tex, sell = GetItemInfo(key.itemID)
 	if not name or not link then return false end
@@ -2230,10 +2237,10 @@ local function Record(result)
 	if scan.mode == "recipe" or scan.mode == "pet" then return RecordPerItem(result) end
 	local _, _, subName, inv, icon, classID, subID = GetItemInfoInstant(key.itemID)
 	if (classID ~= 2 and classID ~= 4) or not SLOT_OF[inv] then return true end
-	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key)
+	local info = AH.GetItemKeyInfo and AH.GetItemKeyInfo(key) or (result.link and ns.VF.NO_INFO)
 	if not info then return false end
 	local suffixLink = (key.itemSuffix or 0) ~= 0 and ("item:%d::::::%d"):format(key.itemID, key.itemSuffix) or nil
-	local source, visual = SourceOf(key, info, suffixLink)
+	local source, visual = SourceOf(key, info, suffixLink, result.link)
 	if not source then
 		if not GetItemInfo(key.itemID) then return false end
 		return true -- no appearance of its own
@@ -2252,7 +2259,7 @@ local function Record(result)
 	scan.listed = scan.listed + n
 	local e = scan.items[source]
 	if not e then
-		local itemName = info.itemName or link:match("%[(.-)%]")
+		local itemName = info.itemName or (result.link or link):match("%[(.-)%]")
 		e = { source = source, visual = visual, id = key.itemID, key = key, link = link,
 			name = itemName, nameLower = itemName and itemName:lower() or "",
 			icon = info.iconFileID or tex or icon,
@@ -2267,9 +2274,11 @@ local function Record(result)
 	return true
 end
 
-local function Process(results)
+-- from, to: a part of the results (VendorFloor's scan is read in parts, a few hundred per frame)
+local function Process(results, from, to)
 	if type(results) ~= "table" then return end
-	for _, result in ipairs(results) do
+	for i = from or 1, to or #results do
+		local result = results[i]
 		local k = result.itemKey and KeyString(result.itemKey)
 		if k and not scan.seen[k] then
 			scan.seen[k] = true
@@ -2283,12 +2292,13 @@ local function Process(results)
 end
 
 local function SaveScan()
+	local src = store[mode].src
 	if mode == "recipe" then
-		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey() }
+		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey(), src = src }
 	elseif mode == "pet" then
-		db.lastPet = { v = 1, at = dataAt, listed = listed, items = items }
+		db.lastPet = { v = 1, at = dataAt, listed = listed, items = items, src = src }
 	else
-		db.last = { v = 2, at = dataAt, listed = listed, items = items }
+		db.last = { v = 2, at = dataAt, listed = listed, items = items, src = src }
 	end
 end
 
@@ -2299,9 +2309,11 @@ local function FinishScan(failed)
 		scan.items, scan.pending, scan.scratch, scan.seen, scan.verify = nil, nil, nil, nil, nil
 		SetStatus(L["The auction house did not answer. Try again in a moment."])
 		Redraw()
+		ns.VF.Later()
 		return
 	end
-	items, listed, dataAt = scan.items, scan.listed, time()
+	items, listed, dataAt = scan.items, scan.listed, scan.at or time()
+	store[mode].src = scan.at and "vf" or "own"
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.verify = nil, nil, nil, nil, nil
 	SaveScan()
 	if buy.state then
@@ -2311,11 +2323,12 @@ local function FinishScan(failed)
 	else
 		Changed()
 		if Sets.on then
-			SetStatus(L["Scan done: %d sets with missing pieces."]:format(Sets.count))
+			SetStatus(L["Scan done: %d sets with missing pieces."]:format(Sets.count) .. ns.VF.DoneText(scan.at))
 		else
-			SetStatus(store[mode].done:format(#view, listed))
+			SetStatus(store[mode].done:format(#view, listed) .. ns.VF.DoneText(scan.at))
 		end
 	end
+	ns.VF.Later()
 end
 
 local function StartScan()
@@ -2333,6 +2346,19 @@ local function StartScan()
 	wipe(scan)
 	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
+	-- VendorFloor's full scan of this session is the base when there is one; the own browse
+	-- search is the fallback. A click on Scan when the list already shows that scan searches anew.
+	local auto = ns.VF.due
+	ns.VF.due = nil
+	local info, results = ns.VF.Results(mode)
+	if info and results and not auto and store[mode].src == "vf" and dataAt == info.time then results = nil end
+	if info and results then
+		scan.phase, scan.vf, scan.vfi, scan.at = "vf", results, 0, info.time
+		SetStatus(L["Using VendorFloor's full scan of %s …"]:format(ns.VF.Clock(info.time)))
+		SyncTicker()
+		Redraw()
+		return
+	end
 	SetStatus(store[mode].scanning)
 	SyncTicker()
 	Redraw()
@@ -2351,7 +2377,19 @@ local function Continue()
 end
 
 local function ScanTick(now)
-	if scan.phase == "send" then
+	if scan.phase == "vf" then
+		-- VendorFloor's scan: a few hundred results per frame, then the same loading and checks
+		local list, from = scan.vf, scan.vfi + 1
+		local to = min(#list, scan.vfi + ns.VF.BATCH)
+		Process(list, from, to)
+		scan.vfi = to
+		if to >= #list then
+			scan.vf = nil
+			scan.phase, scan.loadT, scan.progressT, scan.loadNextT = "loading", now, now, 0
+		else
+			SetStatus(L["Using VendorFloor's full scan of %s (%d of %d) …"]:format(ns.VF.Clock(scan.at), to, #list))
+		end
+	elseif scan.phase == "send" then
 		if AH.IsThrottledMessageSystemReady() or now - scan.t > 10 then
 			scan.phase, scan.t = "wait", now
 			AH.SendBrowseQuery(BrowseQuery())
@@ -2422,7 +2460,7 @@ local function ScanTick(now)
 				end
 			end
 		end
-		items, listed, dataAt = scan.items, scan.listed, time()
+		items, listed, dataAt = scan.items, scan.listed, scan.at or time()
 		scan.shownAt = now
 		dirty = true
 		if ui and ui:IsShown() and UpdateBuyButton then UpdateBuyButton() end
@@ -2491,6 +2529,127 @@ local function ScanTick(now)
 		end
 		FinishScan()
 	end
+end
+
+---------------------------------------------------------------------------
+-- VendorFloor's full scan as the data base (VendorFloorAPI version 1, optional)
+---------------------------------------------------------------------------
+
+-- One table for the main chunk (near Lua's 200-locals limit).
+ns.VF = { BATCH = 300, CLASSES = { 2, 4, 9, 15, 17 }, NO_INFO = {}, BATTLE_PET = 17 }
+
+-- VendorFloor's API, when VendorFloor is loaded and new enough
+function ns.VF.API()
+	local api = Global("VendorFloorAPI")
+	if type(api) == "table" and type(api.version) == "number" and api.version >= 1 then return api end
+	return nil
+end
+
+-- VendorFloor's last full scan of this session when it is complete and less than an hour old
+-- (like a saved scan of our own), with the API
+function ns.VF.Info()
+	local api = ns.VF.API()
+	if not api or type(api.GetScanInfo) ~= "function" or type(api.IterateScan) ~= "function" then return nil end
+	local ok, info = pcall(api.GetScanInfo)
+	if not ok or type(info) ~= "table" or type(info.time) ~= "number" or info.complete == false then return nil end
+	if time() - info.time >= KEEP_SCAN then return nil end
+	return info, api
+end
+
+function ns.VF.Clock(t) return date("%H:%M", t or time()) end
+
+-- " Using VendorFloor's full scan of hh:mm." after a list built from it, else nothing
+function ns.VF.DoneText(at)
+	return at and (" " .. L["Using VendorFloor's full scan of %s."]:format(ns.VF.Clock(at))) or ""
+end
+
+-- The source of the list shown, for the info line
+function ns.VF.SourceText()
+	return " · " .. (store[mode].src == "vf" and L["VendorFloor scan"] or L["own scan"])
+end
+
+-- Does VendorFloor's scan belong to list m? The same item classes our own browse search asks for.
+function ns.VF.Wanted(m, classID, subID, profs)
+	if m == "recipe" then return classID == RECIPE_CLASS and profs[subID] ~= nil end
+	if m == "pet" then
+		return classID == ns.VF.BATTLE_PET
+			or (classID == Pet.MISC_CLASS and (Pet.SUBS[subID] ~= nil or Pet.TOY_SUBS[subID] ~= nil))
+	end
+	return classID == 2 or classID == 4
+end
+
+-- The results of list m from VendorFloor's scan, in the shape of the browse results (item key,
+-- lowest buyout, quantity) plus the scan's item link. nil: no usable scan.
+function ns.VF.Results(m)
+	local info, api = ns.VF.Info()
+	if not info or not api then return nil end
+	local out = {}
+	local profs = m == "recipe" and MyProfessions() or nil
+	local ok = pcall(api.IterateScan, function(e)
+		if type(e) ~= "table" or type(e.itemID) ~= "number" or type(e.minBuyout) ~= "number" or e.minBuyout <= 0 then return end
+		local classID, subID = e.classID, e.subClassID
+		if not classID then
+			local _
+			_, _, _, _, _, classID, subID = GetItemInfoInstant(e.itemID)
+		end
+		if not ns.VF.Wanted(m, classID, subID, profs) then return end
+		out[#out + 1] = {
+			itemKey = { itemID = e.itemID, itemLevel = e.itemLevel or 0, itemSuffix = e.itemSuffix or 0,
+				battlePetSpeciesID = e.battlePetSpeciesID or 0 },
+			minPrice = e.minBuyout, totalQuantity = e.quantity or 1,
+			link = type(e.link) == "string" and e.link or nil,
+		}
+	end, { classID = ns.VF.CLASSES })
+	if not ok then return nil end
+	return info, out
+end
+
+-- Build the list shown from VendorFloor's scan when one is due and nothing is under way; a price
+-- check or a purchase waits for its end (tried again every 2 s while the auction house is open).
+function ns.VF.Rebuild()
+	ns.VF.waiting = nil
+	if not ns.VF.due or not ahOpen then return end
+	if scan.active or buy.state ~= nil then
+		ns.VF.Later()
+		return
+	end
+	if not ns.VF.Info() then
+		ns.VF.due = nil
+		return
+	end
+	StartScan()
+end
+
+function ns.VF.Later()
+	if ns.VF.due and ahOpen and not ns.VF.waiting then
+		ns.VF.waiting = true
+		C_Timer.After(2, ns.VF.Rebuild)
+	end
+end
+
+-- The list shown is older than VendorFloor's scan (or there is none): build it from the scan.
+-- At the auction house's opening and after switching lists.
+function ns.VF.Check()
+	local info = ns.VF.Info()
+	if info and (not dataAt or dataAt < info.time) then
+		ns.VF.due = true
+		ns.VF.Rebuild()
+	end
+end
+
+-- "ScanDone": VendorFloor has a new full scan
+function ns.VF.OnScanDone(info)
+	if type(info) == "table" and info.complete == false then return end
+	ns.VF.due = true
+	ns.VF.Rebuild()
+end
+
+-- Register for VendorFloor's news once (VendorFloor may load after this addon)
+function ns.VF.Hook()
+	if ns.VF.hooked then return end
+	local api = ns.VF.API()
+	if not api or type(api.RegisterCallback) ~= "function" then return end
+	if pcall(api.RegisterCallback, ns.VF, "ScanDone", ns.VF.OnScanDone) then ns.VF.hooked = true end
 end
 
 ---------------------------------------------------------------------------
@@ -2986,6 +3145,7 @@ local function SetMode(m)
 	if m == "recipe" and db.recipeProf ~= "all" and not MyProfessions()[db.recipeProf] then db.recipeProf = "all" end
 	SetStatus("")
 	Changed()
+	ns.VF.Check()
 end
 
 local function HideAppearance(e)
@@ -3369,11 +3529,12 @@ local function RedrawChrome()
 		-- one line (the status line above it is the scan's): the long note on missing collection
 		-- data is in the Sets button's tooltip
 		ui.info:SetText(L["%d sets · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
+			.. ns.VF.SourceText()
 			.. (Sets.Loading() and (" · |cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
 				or Sets.partial and (" · |cffff8040" .. L["no collection data"] .. "|r")
 				or ""))
 	elseif dataAt then
-		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)))
+		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText())
 	else
 		ui.info:SetText("")
 	end
@@ -5283,6 +5444,7 @@ function handlers.ADDON_LOADED(name)
 	local last = db.last
 	if last and last.v == 2 and last.items and now - (last.at or 0) < KEEP_SCAN then
 		items, listed, dataAt = last.items, last.listed or 0, last.at
+		store.mog.src = last.src
 		for _, e in pairs(items) do
 			e.pending = nil
 			e.nameLower = e.nameLower or (e.name or ""):lower()
@@ -5299,6 +5461,7 @@ function handlers.ADDON_LOADED(name)
 			e.nameLower = e.nameLower or (e.name or ""):lower()
 		end
 		store.recipe.items, store.recipe.listed, store.recipe.dataAt = lr.items, lr.listed or 0, lr.at
+		store.recipe.src = lr.src
 	else
 		db.lastRecipe = nil
 	end
@@ -5310,6 +5473,7 @@ function handlers.ADDON_LOADED(name)
 			e.nameLower = e.nameLower or (e.name or ""):lower()
 		end
 		store.pet.items, store.pet.listed, store.pet.dataAt = lp.items, lp.listed or 0, lp.at
+		store.pet.src = lp.src
 	else
 		db.lastPet = nil
 	end
@@ -5339,6 +5503,7 @@ end
 -- every addon is loaded now: Baganator, if it is there, gets the tint as well
 function handlers.PLAYER_LOGIN()
 	if db then pcall(Known.Baganator) end
+	ns.VF.Hook()
 	-- no whole read of the collection yet on this account: one in the background (normal pace), so
 	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
 	if db and db.setToast and not db.setsReadAt then
@@ -5356,7 +5521,7 @@ function handlers.AUCTION_HOUSE_SHOW()
 	store[mode].items, store[mode].listed, store[mode].dataAt = items, listed, dataAt
 	for _, st in pairs(store) do
 		if st.dataAt and time() - st.dataAt >= KEEP_SCAN then
-			st.items, st.listed, st.dataAt = {}, 0, nil
+			st.items, st.listed, st.dataAt, st.src = {}, 0, nil, nil
 			db[st.saveKey] = nil
 			dirty = true
 		end
@@ -5364,6 +5529,8 @@ function handlers.AUCTION_HOUSE_SHOW()
 	items, listed, dataAt = store[mode].items, store[mode].listed, store[mode].dataAt
 	C_Timer.After(0, CreateTab)
 	C_Timer.After(0.3, CreateTab)
+	ns.VF.Hook()
+	ns.VF.Check()
 end
 
 function handlers.AUCTION_HOUSE_CLOSED()
@@ -5514,7 +5681,7 @@ do
 			return
 		end
 		elapsed = elapsed + dt
-		local verify = scan.active and scan.phase == "verify"
+		local verify = scan.active and (scan.phase == "verify" or scan.phase == "vf")
 		local tick10 = elapsed >= 0.1
 		if not verify and not tick10 then return end
 		if tick10 then elapsed = 0 end

@@ -4,6 +4,7 @@ local _, ns = ...
 ns.WhatsNew = {
 	{ "p", "TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gallery view, a window look of your own, short commands, caged battle pets one by one, and fixes for taint, scans, random suffix items and the Gallery." },
 	{ "h", "New" },
+	{ 1, "VendorFloor's full scan as the base: when VendorFloor (new version) has made a full scan in this session, Appearances, Sets, Recipes and Collectibles are built from it instead of a search of their own, in the background a few hundred items per frame. A new full scan in VendorFloor rebuilds the list by itself (\"Using VendorFloor's full scan of 14:32\"); a list you switch to is built from it too. The line at the bottom names the source: VendorFloor scan or own scan. Without VendorFloor, or with a scan older than an hour, Scan searches the auction house itself as before; a click on Scan when the list already shows VendorFloor's scan searches anew. Buying is unchanged: each purchase checks the live auction first and needs its own click." },
 	{ 1, "Settings in tabs (BencepoUI 33): List, Auction house, General and Look. A centred header with the logo next to the name, What's new, Report a bug and Website as round buttons, and Export and Import at the bottom. Sections inside a tab are always open; the window opens on the tab you used last; a tab taller than the screen scrolls." },
 	{ 1, "Report a bug (round bug button in the settings header): a window with the link for a new issue and a report to copy: version, game client, language, the errors this addon caught (with how often) and its last steps. \"Clear errors\" empties the list." },
 	{ 1, "When this addon causes a Lua error, a small message says so once per error and session (never in combat); a click opens the report." },
@@ -67,4 +68,4 @@ ns.WhatsNew = {
 	{ 1, "Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload." },
 	{ 1, "Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet." },
 }
-ns.WhatsNewSum = "f51e7965"
+ns.WhatsNewSum = "b3288141"
