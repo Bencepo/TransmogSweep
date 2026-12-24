@@ -6,6 +6,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 
 ### New
 
+- Known items: gear, pets and other items show a small dot in the corner (tick when known); only recipes keep the tint over the whole icon.
 - Known items with Baganator: the tint moves with the items when you sort the bags; empty slots stay clear.
 - New: Sets, a fourth list next to Appearances, Recipes and Collectibles. Per transmog set: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Near complete first (or cheapest to complete), sets of your class by default, with All classes and Also with nothing on sale as switches. Click a set to show its pieces, click a piece to check its price and buy it, one click per purchase as always. Pieces you bought but have not learned yet are shown as bought and left out of the cost. Uses the Appearances scan.
 - New: Sets are built from your appearance collection: the game's item sets (tier, dungeon and Forever's own sets) come first, marked game set, with every armour piece you have and miss. Gear outside item sets forms sets by name: at least three armour slots of one armour type whose names share a stem, such as Hero's Helm, Hero's Boots and Hero's Gloves, with a cloak of the same name. Item names load in the background the first time and are kept for the next session.

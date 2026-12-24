@@ -804,28 +804,54 @@ function Known.Hide(button)
 	local t = Known.tint[button]
 	if t then
 		t.tex:Hide()
+		t.dot:Hide()
 		t.tick:Hide()
 	end
 end
 
--- Shows the tint of a state on a button; made on first use.
-function Known.Paint(button, state)
+-- Recipes get the tint over the whole icon; gear, pets and the rest only a small dot in the corner
+-- (Ben, Dec 2026), plus the tick for known ones.
+function Known.Full(item)
+	local _, _, _, _, _, classID = GetItemInfoInstant(item)
+	return classID == RECIPE_CLASS
+end
+
+-- A small round dot in the top left corner of an icon.
+function Known.Dot(parent, anchor)
+	local dot = parent:CreateTexture(nil, "OVERLAY", nil, 6)
+	dot:SetSize(9, 9)
+	dot:SetPoint("TOPLEFT", anchor, "TOPLEFT", 2, -2)
+	dot:SetColorTexture(1, 1, 1, 1)
+	if parent.CreateMaskTexture then
+		local mask = parent:CreateMaskTexture()
+		mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetAllPoints(dot)
+		dot:AddMaskTexture(mask)
+	end
+	return dot
+end
+
+-- Shows a state on a button: the tint (recipes) or the dot (the rest); made on first use.
+function Known.Paint(button, state, full)
 	local t = Known.tint[button]
 	if not t then
 		local icon = button.icon or button.Icon or (button.GetName and button:GetName() and _G[button:GetName() .. "IconTexture"])
+		local anchor = icon and icon.GetObjectType and icon or button
 		local tex = button:CreateTexture(nil, "ARTWORK", nil, 7)
-		if icon and icon.GetObjectType then tex:SetAllPoints(icon) else tex:SetAllPoints(button) end
+		tex:SetAllPoints(anchor)
 		tex:SetColorTexture(1, 1, 1, 1)
 		local tick = button:CreateTexture(nil, "OVERLAY", nil, 7)
 		tick:SetTexture(Known.ICONS .. "tick")
 		tick:SetSize(12, 12)
-		tick:SetPoint("TOPRIGHT", icon and icon.GetObjectType and icon or button, "TOPRIGHT", -1, -1)
-		t = { tex = tex, tick = tick }
+		tick:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -1, -1)
+		t = { tex = tex, tick = tick, dot = Known.Dot(button, anchor) }
 		Known.tint[button] = t
 	end
 	local c = db.knownColors[state] or Known.COLORS[state]
 	t.tex:SetVertexColor(c[1], c[2], c[3], c[4] or 0.5)
-	t.tex:Show()
+	t.tex:SetShown(full and true or false)
+	t.dot:SetVertexColor(c[1], c[2], c[3], 1)
+	t.dot:SetShown(not full and state ~= "known")
 	t.tick:SetShown(state == "known" and db.knownTick and not Known.noTick[button])
 end
 
@@ -851,7 +877,7 @@ function Known.Apply(button, item, place)
 	Known.tries[item] = nil
 	-- merchants show what you cannot use in red already (Ben, #30 4a)
 	if not state or (state == "unusable" and place == "merchant") then return Known.Hide(button) end
-	Known.Paint(button, state)
+	Known.Paint(button, state, Known.Full(item))
 end
 
 -- Every button tinted before, again (settings changed, something learned, data loaded).
@@ -958,7 +984,11 @@ function Known.BagUpdate(widget, details)
 	Known.tries[link] = nil
 	if not state then return false end
 	local c = db.knownColors[state] or Known.COLORS[state]
+	local full = Known.Full(link)
 	widget.tint:SetVertexColor(c[1], c[2], c[3], c[4] or 0.5)
+	widget.tint:SetShown(full)
+	widget.dot:SetVertexColor(c[1], c[2], c[3], 1)
+	widget.dot:SetShown(not full and state ~= "known")
 	widget.tick:SetShown(state == "known" and db.knownTick and true or false)
 	return true
 end
@@ -980,6 +1010,7 @@ function Known.Baganator()
 		if icon and icon.GetObjectType then tint:SetAllPoints(icon) else tint:SetAllPoints(button) end
 		tint:SetColorTexture(1, 1, 1, 1)
 		widget.tint = tint
+		widget.dot = Known.Dot(widget, icon and icon.GetObjectType and icon or button)
 		local tex = widget:CreateTexture(nil, "OVERLAY")
 		tex:SetAllPoints()
 		tex:SetTexture(Known.ICONS .. "tick")
