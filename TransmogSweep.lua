@@ -61,6 +61,8 @@ local defaults = {
 	setsNoAH = false,    -- Sets: also sets with no missing piece on the auction house
 	setSort = "near",    -- Sets: the column sorted by: "near" (Missing), "cost" (To complete), "name", "slot" (Collected), "type" (Auction house)
 	setDesc = false,     -- Sets: that column in descending order
+	setToast = true,     -- a toast when a set becomes complete
+	setSound = "kit:LEVEL_UP", -- its sound (a BencepoUI sound pick)
 	knownOn = true,      -- tint known items at merchants, in bags, bank, mail and guild bank
 	knownTick = true,    -- a tick on known items as well
 }
@@ -1652,6 +1654,9 @@ function Sets.Step()
 	if not busy then
 		ld.failed = #ld.retry
 		if ld.state ~= "none" then ld.state = "done" end
+		-- the set list is complete now: sets already complete are marked, a learned piece toasts
+		Sets.Settle()
+		Sets.Learned()
 	end
 	-- the view follows every 2 s while reading, and once at the end
 	if not busy or GetTime() - (ld.shownAt or 0) > 2 then
@@ -1753,6 +1758,10 @@ function Sets.Group()
 			nameSets[#nameSets + 1] = set
 		end
 	end
+	-- which sets hold which look, for the set complete toast; complete sets are only judged on the
+	-- whole list (a set still loading can look complete)
+	Sets.MapBuild()
+	if Sets.load.state == "done" and not Sets.Loading() then Sets.Sweep() else Sets.needSweep = true end
 end
 
 -- The pieces of a set in slot order. Item set: one piece per look. Name set: one piece per slot,
@@ -4274,6 +4283,225 @@ local function CreateTab()
 end
 
 ---------------------------------------------------------------------------
+-- Set complete: a toast (BencepoUI) when a learned appearance completes a set, once per set.
+-- db.setsDone[key] = time() the set was first seen complete. A set found complete without a
+-- look learned this session is only marked, so the first run (and sets finished while the list
+-- was not read) brings no backlog. Sets.bySource / Sets.byVisual (built with the set list) give
+-- the sets of a learned look, so only those are checked. Nothing runs on combat events; a toast
+-- due in combat waits for PLAYER_REGEN_ENABLED (registered only while one waits).
+---------------------------------------------------------------------------
+Sets.learned, Sets.fresh, Sets.bySource, Sets.byVisual, Sets.apiSets, Sets.toastWait = {}, {}, {}, {}, {}, {}
+
+-- Which sets hold each source and look: item sets, name sets and the game's sets (when used).
+function Sets.MapBuild()
+	local bs, bv = Sets.bySource, Sets.byVisual
+	wipe(bs)
+	wipe(bv)
+	local function Add(t, k, set)
+		if not k then return end
+		local list = t[k]
+		if not list then
+			list = {}
+			t[k] = list
+		end
+		if list[#list] ~= set then list[#list + 1] = set end
+	end
+	local function Each(set)
+		for _, p in ipairs(Sets.pieces[set.setID] or Sets.none) do
+			Add(bs, p.source, set)
+			Add(bv, p.visual, set)
+			for _, a in ipairs(p.alts or Sets.none) do
+				Add(bs, a.source, set)
+				Add(bv, a.visual, set)
+			end
+		end
+	end
+	for _, set in ipairs(Sets.itemSets) do Each(set) end
+	for _, set in ipairs(Sets.nameSets) do Each(set) end
+	local api = Sets.apiSets
+	wipe(api)
+	local all = Sets.List()
+	for _, set in ipairs(all or Sets.none) do
+		if Sets.Pieces(set.setID) then api[#api + 1] = set end
+	end
+	if #api >= Sets.MIN_API then
+		for _, set in ipairs(api) do Each(set) end
+	else
+		wipe(api)
+	end
+	Sets.mapped = true
+end
+
+-- Every piece of the set collected? Also the number of pieces.
+function Sets.Complete(set)
+	local pieces = Sets.Pieces(set.setID)
+	if not pieces or not pieces[2] then return false end
+	for _, p in ipairs(pieces) do
+		if not Sets.PieceKnown(p) then return false end
+	end
+	return true, #pieces
+end
+
+-- A piece of the set (or one of its alts) learned this session? Returns its item ID.
+function Sets.LearnedPiece(set)
+	local learned = Sets.learned
+	for _, p in ipairs(Sets.Pieces(set.setID) or Sets.none) do
+		if learned[p.source] or (p.visual and learned["v" .. p.visual]) then return p.itemID or true end
+		for _, a in ipairs(p.alts or Sets.none) do
+			if learned[a.source] or (a.visual and learned["v" .. a.visual]) then return a.itemID or true end
+		end
+	end
+	return nil
+end
+
+-- One set: newly complete is marked; with a look learned this session it also toasts.
+function Sets.CheckOne(set)
+	local key = tostring(set.setID)
+	if db.setsDone[key] then return end
+	local ok, n = Sets.Complete(set)
+	if not ok then return end
+	db.setsDone[key] = time()
+	local item = Sets.LearnedPiece(set)
+	if item then Sets.Announce(set, n, type(item) == "number" and item or nil) end
+end
+
+-- All sets of the list: the first run marks those already complete (no toast without a look
+-- learned this session).
+function Sets.Sweep()
+	Sets.needSweep = false
+	if not db then return end
+	for _, set in ipairs(Sets.itemSets) do Sets.CheckOne(set) end
+	for _, set in ipairs(Sets.nameSets) do Sets.CheckOne(set) end
+	for _, set in ipairs(Sets.apiSets) do Sets.CheckOne(set) end
+end
+
+-- After the collection was read: the set list brought up to date and judged once.
+function Sets.Settle()
+	if Sets.load.state ~= "done" or Sets.Loading() then return end
+	if Sets.groupDirty or not Sets.mapped then
+		Sets.Group()
+	elseif Sets.needSweep then
+		Sets.Sweep()
+	end
+end
+
+-- TRANSMOG_COLLECTION_SOURCE_ADDED: noted, checked a second later (several at once: one check).
+function Sets.Learn(source, visual)
+	Sets.learned[source] = true
+	if visual then Sets.learned["v" .. visual] = true end
+	Sets.fresh[source] = visual or false
+	if Sets.learnTimer then return end
+	Sets.learnTimer = true
+	C_Timer.After(1, Sets.Learned)
+end
+
+-- Checks the sets of the looks learned since the last check. The first time in a session it
+-- starts reading the collection (in the background); the check follows when that is done.
+function Sets.Learned()
+	Sets.learnTimer = nil
+	if not db or not next(Sets.fresh) then return end
+	if InCombatLockdown() then
+		Sets.WaitCombat()
+		return
+	end
+	local ld = Sets.load
+	if not ld.state then Sets.Load() end
+	if ld.state == "none" then
+		-- no collection data on this client: no set list to judge
+		wipe(Sets.fresh)
+		return
+	end
+	if Sets.Loading() then return end
+	-- the learned items (and the other items of their looks) join the list if it lacks them
+	for source, visual in pairs(Sets.fresh) do
+		if visual then Sets.AddVisual(visual) end
+		local ok, info = pcall(TC.GetSourceInfo, source)
+		if ok and type(info) == "table" and info.itemID then Sets.AddItem(info.itemID, source, info.visualID or visual or nil) end
+	end
+	Sets.Kick()
+	if Sets.Loading() then return end
+	Sets.Settle()
+	for source, visual in pairs(Sets.fresh) do
+		for _, set in ipairs(Sets.bySource[source] or Sets.none) do Sets.CheckOne(set) end
+		for _, set in ipairs(visual and Sets.byVisual[visual] or Sets.none) do Sets.CheckOne(set) end
+	end
+	wipe(Sets.fresh)
+end
+
+-- One PLAYER_REGEN_ENABLED after combat, registered only while something waits for it.
+function Sets.WaitCombat()
+	local f = Sets.combatFrame
+	if not f then
+		f = CreateFrame("Frame")
+		f:SetScript("OnEvent", function(frame)
+			frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+			local wait = Sets.toastWait
+			Sets.toastWait = {}
+			for _, t in ipairs(wait) do Sets.Show(t[1], t[2], t[3], t[4], t[5]) end
+			if next(Sets.fresh) then Sets.Learned() end
+		end)
+		Sets.combatFrame = f
+	end
+	f:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
+-- The best item quality among the set's pieces (epic when none is known yet).
+function Sets.Quality(set)
+	local best
+	for _, p in ipairs(Sets.Pieces(set.setID) or Sets.none) do
+		local q = p.itemID and select(3, GetItemInfo(p.itemID))
+		if type(q) == "number" and (not best or q > best) then best = q end
+	end
+	return best or 4
+end
+
+-- A set became complete: the toast now, or after combat.
+function Sets.Announce(set, n, itemID)
+	if not db.setToast then return end
+	local pieces = Sets.Pieces(set.setID)
+	itemID = itemID or (pieces and pieces[1] and pieces[1].itemID)
+	local icon = itemID and C_Item.GetItemIconByID(itemID) or nil
+	local args = { set.name or "?", Sets.Quality(set), n, icon, set }
+	if InCombatLockdown() then
+		Sets.toastWait[#Sets.toastWait + 1] = args
+		Sets.WaitCombat()
+		return
+	end
+	Sets.Show(unpack(args))
+end
+
+-- The toast: title, the set's name in its quality colour with "n/n pieces", a piece's icon and
+-- the sound. A click opens the Sets view when the auction house is open; otherwise it just closes.
+function Sets.Show(name, quality, n, icon, set, test)
+	local UI = _G.LibStub("BencepoUI-1.0")
+	local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+	local r, g, b = 1, 1, 1
+	if qc then r, g, b = qc.r, qc.g, qc.b end
+	local line = ("|cff%02x%02x%02x%s|r  %s"):format(floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5),
+		name, L["%d/%d pieces"]:format(n, n))
+	UI:Toast(C, {
+		addon = ADDON, title = test and L["Set complete! (test)"] or L["Set complete!"], lines = { line },
+		icon = icon or "Interface\\Icons\\INV_Chest_Cloth_17", sound = db.setSound or "kit:LEVEL_UP",
+		data = set, onClick = function() Sets.OpenFromToast() end,
+	})
+end
+
+-- The Sets view in TransmogSweep's tab, if the auction house is open.
+function Sets.OpenFromToast()
+	if not ahOpen then return end
+	CreateTab()
+	if not ui then return end
+	if not ui:IsShown() and tabButton then tabButton:Click() end
+	if ui:IsShown() then Sets.Pick("set") end
+end
+
+-- Settings > Test: a sample toast with the chosen sound.
+function Sets.TestToast()
+	local icon = C_Item.GetItemIconByID(16922) -- a cloth chest piece
+	Sets.Show(L["Sample set"], 4, 8, icon, nil, true)
+end
+
+---------------------------------------------------------------------------
 -- Settings: a window of its own, live while you play
 ---------------------------------------------------------------------------
 
@@ -4584,6 +4812,20 @@ do
 				function() return db.knownTick end, function(v) db.knownTick = v and true or false Known.RefreshAll() end), -176)
 		end
 
+		-- the set complete toast (sound pick and Test as in ProfCD's ready alert)
+		sec = w:Section("setdone", L["Sets"], 86, "bell")
+		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
+			function() return db.setToast end, function(v) db.setToast = v and true or false end)
+		do
+			local sound = sec:Dropdown(X, -38, L["Sound"], 200, function() return UI:SoundChoices() end,
+				function() return db.setSound end, function(v)
+					db.setSound = v
+					UI:PlaySound(v)
+				end, L["Played with the set complete toast."])
+			local test = sec:Button(L["Test"], 60, Sets.TestToast, L["Shows a sample toast with its sound."])
+			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
+		end
+
 		sec = w:Section("general", L["General"], 32, "gear")
 		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
 			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
@@ -4756,6 +4998,7 @@ function handlers.ADDON_LOADED(name)
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
+	db.setsDone = type(db.setsDone) == "table" and db.setsDone or {} -- set key -> time() it was complete
 	db.minimap = db.minimap or {}
 	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)
 	db.knownPlaces = type(db.knownPlaces) == "table" and db.knownPlaces or {}
@@ -4840,6 +5083,11 @@ function handlers.ADDON_LOADED(name)
 	end
 	Sets.on = db.setsView and mode == "mog" or false
 	RegisterMinimap()
+	-- the set complete toast's place, moved in Edit Mode
+	pcall(function()
+		_G.LibStub("BencepoUI-1.0"):ToastAnchor({ addon = ADDON, db = db, key = "toastPos", theme = C,
+			label = L["TransmogSweep: set complete"] })
+	end)
 	-- the whole auction house moves by its header; one spot shared with other Bencepo addons
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
 	if UI and UI.AHMovable then pcall(UI.AHMovable, UI, db, "ahPos") end
@@ -4985,6 +5233,7 @@ function handlers.TRANSMOG_COLLECTION_SOURCE_ADDED(source)
 		end
 	end
 	CollectionChanged()
+	if source then Sets.Learn(source, visualID) end
 end
 
 handlers.NEW_RECIPE_LEARNED = RecipesChanged
