@@ -4997,8 +4997,13 @@ do
 		local w = settingsWin
 		local X, R = 16, 250
 		-- tabs (BencepoUI 33), in this order; the sections below pick theirs with w:Tab(key)
+		-- menu audit (Dec 25): the General tab became Known items (one page); "Learnable now" and the
+		-- set toast moved to List, the minimap switch to Look. A saved tab of the old layout follows.
+		if db.uiTab == "general" then
+			db.uiTab = (type(db.uiPage) == "table" and db.uiPage.general == "more") and "list" or "known"
+		end
 		for _, t in ipairs({ { "list", L["List"], "shirt" }, { "ah", L["Auction house"], "gavel" },
-			{ "general", L["General"], "gear" }, { "look", L["Look"], "palette" } }) do
+			{ "known", L["Known items"], "bag" }, { "look", L["Look"], "palette" } }) do
 			w:Tab(t[1], t[2], t[3])
 		end
 		w:Tab("list")
@@ -5021,7 +5026,7 @@ do
 		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
 
 		-- collapsible sections, all closed at first
-		local sec = w:Section("list", L["List"], 104, "shirt")
+		local sec = w:Section("list", L["List"], 128, "shirt")
 		sec:Check(X, -8, L["Unique appearances"], L["One row per look, the cheapest item that has it. Looks you know through another item are hidden."],
 			function() return db.unique end, function(v) db.unique = v and true or false Changed() end)
 		sec:Check(X, -32, L["Usable by my class"], L["Only armor types and weapons your class can wear."],
@@ -5030,6 +5035,9 @@ do
 			function() return db.aboveLevel end, function(v) db.aboveLevel = v and true or false Changed() end)
 		sec:Check(X, -80, L["Hide what I bought"], L["Bought appearances stay hidden until you learn them (wear the item or sell it to a vendor), at most two weeks."],
 			function() return db.hideBought end, function(v) db.hideBought = v and true or false Changed() end)
+		-- recipes: a list filter like the four above (was General > Sets & more)
+		sec:Check(X, -104, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
+			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
 		w:Tab("ah")
 		sec = w:Section("ah", L["Auction house"], 104, "gavel")
@@ -5134,15 +5142,25 @@ do
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
 
-		-- the General tab in two pages (BencepoUI 34, Ben's design A: a small switch inside the tab)
-		local genPages = w:Tab("general"):SubTabs({ { "known", L["Known items"], "bag" }, { "more", L["Sets & more"], "bell" } })
-		sec = genPages.more:Section("recipes", L["Recipes"], 32, "book")
-		sec:Check(X, -8, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
-			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
+		-- the set complete toast: a section of the List tab (menu audit)
+		w:Tab("list")
+		sec = w:Section("setdone", L["Sets"], 86, "bell")
+		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
+			function() return db.setToast end, function(v) db.setToast = v and true or false end)
+		do
+			local sound = sec:Dropdown(X, -38, L["Sound"], 200, function() return UI:SoundChoices() end,
+				function() return db.setSound end, function(v)
+					db.setSound = v
+					UI:PlaySound(v)
+				end, L["Played with the set complete toast."])
+			local test = sec:Button(L["Test"], 60, Sets.TestToast, L["Shows a sample toast with its sound."])
+			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
+		end
 
 		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
 		-- (the section is the window's width: 470)
-		sec = genPages.known:Section("outside", L["Outside the auction house"], 200, "bag")
+		w:Tab("known")
+		sec = w:Section("outside", L["Outside the auction house"], 200, "bag")
 		do
 			local MID = 235
 			local function Centre(b, y)
@@ -5278,26 +5296,8 @@ do
 				function() return db.knownTick end, function(v) db.knownTick = v and true or false Known.RefreshAll() end), -176)
 		end
 
-		-- the set complete toast (sound pick and Test as in ProfCD's ready alert)
-		sec = genPages.more:Section("setdone", L["Sets"], 86, "bell")
-		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
-			function() return db.setToast end, function(v) db.setToast = v and true or false end)
-		do
-			local sound = sec:Dropdown(X, -38, L["Sound"], 200, function() return UI:SoundChoices() end,
-				function() return db.setSound end, function(v)
-					db.setSound = v
-					UI:PlaySound(v)
-				end, L["Played with the set complete toast."])
-			local test = sec:Button(L["Test"], 60, Sets.TestToast, L["Shows a sample toast with its sound."])
-			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
-		end
-
-		sec = genPages.more:Section("general", L["General"], 32, "gear")
-		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
-			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
-
 		w:Tab("look")
-		sec = w:Section("style", L["Appearance"], 56, "palette")
+		sec = w:Section("style", L["Window"], 56, "palette")
 		local function CurrentStyle() return db.style or "logo" end
 		sec:Dropdown(X, -6, L["Style"], 200, UI:StyleChoices(true), CurrentStyle, function(v)
 			if v == CurrentStyle() then return end
@@ -5306,6 +5306,10 @@ do
 		end, L["Colours of TransmogSweep's tab and windows. Applies after reloading the interface."])
 		sec:Text(R, -10, L["A new style applies after reloading the interface (/reload)."], 200)
 		sec:WindowLook(UI:Look(db))
+		-- the minimap switch sits here in every Bencepo addon (menu audit, Dec 25)
+		sec = w:Section("general", L["General"], 32, "gear")
+		sec:Check(X, -8, L["Minimap button"], L["Show the TransmogSweep button at the minimap."],
+			function() return db.showMinimap end, function(v) db.showMinimap = v and true or false ApplyMinimap() end)
 		w:Footer()
 	end
 
