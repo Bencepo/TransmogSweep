@@ -12,7 +12,8 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 - When this addon causes a Lua error, a small message says so once per error and session (never in combat); a click opens the report.
 - What's new: after an update, once per version, a window lists the changes of that version. Switch "Show after an update" in it; the round sparkle button in the settings header opens it any time.
 - Share settings: Export gives your settings as one line of text, Import takes such a line and shows each change ("setting: now -> new") before anything is applied. Window positions, histories and records are not part of it.
-- Shared toolkit updated to BencepoUI 33.
+- Shared toolkit updated to BencepoUI 34.
+- Settings > General in two pages, picked with a small switch under the tabs: Known items (colours and ticks outside the auction house) and Sets & more (recipes, the set complete toast, the minimap button). Each page fits without scrolling, and the window opens on the page you used last.
 - Known items: gear, pets and other items show a small dot in the corner (tick when known); only recipes keep the tint over the whole icon.
 - Known items with Baganator: the tint moves with the items when you sort the bags; empty slots stay clear.
 - New: Sets, a fourth list next to Appearances, Recipes and Collectibles. Per transmog set: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Near complete first (or cheapest to complete), sets of your class by default, with All classes and Also with nothing on sale as switches. Click a set to show its pieces, click a piece to check its price and buy it, one click per purchase as always. Pieces you bought but have not learned yet are shown as bought and left out of the cost. Uses the Appearances scan.
