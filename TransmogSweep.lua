@@ -723,7 +723,7 @@ end
 -- and shown or hidden; the game's frames and functions are hooked with hooksecurefunc only.
 ---------------------------------------------------------------------------
 
-local Known = { cache = {}, tries = {},
+local Known = { cache = {}, tries = {}, cls = {}, pending = {}, pendingBag = {},
 	tint = setmetatable({}, { __mode = "k" }),  -- button -> { tex, tick }
 	args = setmetatable({}, { __mode = "k" }),  -- button -> { item, place } of its last update
 	placeOf = setmetatable({}, { __mode = "k" }), -- button -> place, or false
@@ -790,13 +790,40 @@ function Known.Of(item)
 	return false
 end
 
+-- What a cached item is, so a change empties only its part of the cache: "recipe", "pet", "gear".
+function Known.ClassOf(item)
+	local id, _, _, _, _, classID, subID = GetItemInfoInstant(item)
+	if type(item) == "string" and item:find("battlepet:", 1, true) then return "pet" end
+	if not id then return "gear" end
+	if classID == RECIPE_CLASS then return "recipe" end
+	local kind = Pet.KindOf(id, classID, subID)
+	if kind then return "pet" end
+	return "gear"
+end
+
 -- Known.Of with a cache per item; nil (still loading) is not kept.
 function Known.State(item)
 	local s = Known.cache[item]
 	if s ~= nil then return s end
 	s = Known.Of(item)
-	if s ~= nil then Known.cache[item] = s end
+	if s ~= nil then
+		Known.cache[item] = s
+		Known.cls[item] = Known.ClassOf(item)
+	end
 	return s
+end
+
+-- An item still loading: asked again a little later, at most 10 times (Known.Retry).
+function Known.Wait(item, bag)
+	local n = (Known.tries[item] or 0) + 1
+	Known.tries[item] = n
+	if n > 10 then
+		Known.pending[item], Known.pendingBag[item] = nil, nil
+		return
+	end
+	Known.pending[item] = true
+	if bag then Known.pendingBag[item] = true end
+	Known.Later()
 end
 
 -- The place a button belongs to: "bags", "bank", "mail", "guildbank", "merchant"; false: none of ours.
@@ -891,20 +918,21 @@ function Known.Apply(button, item, place)
 	local state = Known.State(item)
 	if state == nil then
 		Known.Hide(button)
-		local n = (Known.tries[item] or 0) + 1
-		Known.tries[item] = n
-		if n <= 10 then Known.Later() end
+		Known.Wait(item)
 		return
 	end
-	Known.tries[item] = nil
+	Known.tries[item], Known.pending[item] = nil, nil
 	-- merchants show what you cannot use in red already (Ben, #30 4a)
 	if not state or (state == "unusable" and place == "merchant") then return Known.Hide(button) end
 	Known.Paint(button, state, Known.Full(item))
 end
 
--- Every button tinted before, again (settings changed, something learned, data loaded).
+-- Every button tinted before, again (settings changed, something learned). Asks Baganator to redraw
+-- all its buttons, so only for such a change, never for item data arriving (Known.Retry).
 function Known.RefreshAll()
-	Known.waiting = false
+	Known.waiting, Known.full = false, false
+	wipe(Known.pending)
+	wipe(Known.pendingBag)
 	for button, args in pairs(Known.args) do
 		if button:IsVisible() then Known.Apply(button, args[1], args[2]) end
 	end
@@ -915,17 +943,61 @@ function Known.RefreshAll()
 	if Known.bagOn and bag and bag.API and bag.API.RequestItemButtonsRefresh then pcall(bag.API.RequestItemButtonsRefresh) end
 end
 
-function Known.Later()
-	if Known.waiting then return end
-	Known.waiting = true
-	C_Timer.After(0.5, Known.RefreshAll)
+-- Item data arrived for some of the items that were loading (Dec 25, SpikeSpotter: every retry redrew
+-- every button and made Baganator redraw all of its own, 16 + 33 ms): only the buttons showing one of
+-- those items are tinted again, and Baganator is asked only when one of its items has an answer now.
+function Known.Retry()
+	Known.waiting = false
+	if Known.full then return Known.RefreshAll() end
+	local done, bagDone, left = {}, false, false
+	for item in pairs(Known.pending) do
+		if Known.State(item) ~= nil then
+			done[item] = true
+			if Known.pendingBag[item] then bagDone = true end
+			Known.pending[item], Known.pendingBag[item], Known.tries[item] = nil, nil, nil
+		else
+			left = true
+		end
+	end
+	for button, args in pairs(Known.args) do
+		if done[args[1]] and button:IsVisible() then Known.Apply(button, args[1], args[2]) end
+	end
+	local bag = Global("Baganator")
+	if bagDone and Known.bagOn and bag and bag.API and bag.API.RequestItemButtonsRefresh then
+		pcall(bag.API.RequestItemButtonsRefresh)
+	end
+	-- the rest once more, each item up to its 10 tries
+	if left then
+		for item in pairs(Known.pending) do
+			local n = (Known.tries[item] or 0) + 1
+			Known.tries[item] = n
+			if n > 10 then Known.pending[item], Known.pendingBag[item] = nil, nil end
+		end
+		if next(Known.pending) then Known.Later() end
+	end
 end
 
--- Something learned (or a level gained): every state is worked out again.
-function Known.Reset()
-	wipe(Known.cache)
+-- full: every button again (Known.RefreshAll), else only the items still loading (Known.Retry).
+function Known.Later(full)
+	if full then Known.full = true end
+	if Known.waiting then return end
+	Known.waiting = true
+	C_Timer.After(0.5, Known.Retry)
+end
+
+-- Something learned (or a level gained): the states are worked out again. kind ("recipe", "pet",
+-- "gear"): only the items of that kind; nil: all of them.
+function Known.Reset(kind)
+	if kind then
+		for item, c in pairs(Known.cls) do
+			if c == kind then Known.cache[item], Known.cls[item] = nil, nil end
+		end
+	else
+		wipe(Known.cache)
+		wipe(Known.cls)
+	end
 	wipe(Known.tries)
-	Known.Later()
+	Known.Later(true)
 end
 
 -- The link an item button shows: from the game's call, else from the button (bank) or the open mail.
@@ -998,12 +1070,10 @@ function Known.BagUpdate(widget, details)
 	if not (link and db.knownOn and db.knownPlaces[place]) then return false end
 	local state = Known.State(link)
 	if state == nil then
-		local n = (Known.tries[link] or 0) + 1
-		Known.tries[link] = n
-		if n <= 10 then Known.Later() end
+		Known.Wait(link, true)
 		return nil
 	end
-	Known.tries[link] = nil
+	Known.tries[link], Known.pending[link] = nil, nil
 	if not state then return false end
 	local c = db.knownColors[state] or Known.COLORS[state]
 	local full = Known.Full(link)
@@ -5339,7 +5409,7 @@ function coalesce.FlushCollection()
 	coalesce.collection = false
 	wipe(known.src)
 	wipe(known.vis)
-	Known.Reset()
+	Known.Reset("gear")
 	dirty = true
 	if ui and ui:IsShown() and not buy.state then Redraw() end
 end
@@ -5353,7 +5423,7 @@ end
 function coalesce.FlushRecipes()
 	coalesce.recipes = false
 	profCache = nil
-	Known.Reset()
+	Known.Reset("recipe")
 	wipe(asyncVerify.failed)
 	local recipeItems = mode == "recipe" and items or store.recipe.items or {}
 	for _, e in pairs(recipeItems) do e.rs = nil end
@@ -5372,7 +5442,7 @@ end
 -- A pet or mount learned (or released): the pets and mounts are asked again.
 function coalesce.FlushPets()
 	coalesce.pets = false
-	Known.Reset()
+	Known.Reset("pet")
 	wipe(asyncVerify.failed)
 	local petItems = mode == "pet" and items or store.pet.items
 	for _, e in pairs(petItems) do e.ps = nil end
@@ -5513,7 +5583,7 @@ function handlers.PLAYER_LOGIN()
 		end)
 	end
 end
-handlers.PLAYER_LEVEL_UP = Known.Reset
+function handlers.PLAYER_LEVEL_UP() Known.Reset() end
 
 function handlers.AUCTION_HOUSE_SHOW()
 	ahOpen = true
@@ -5657,7 +5727,21 @@ handlers.COMPANION_UNLEARNED = Pet.Changed
 handlers.PET_JOURNAL_PET_DELETED = Pet.Changed
 handlers.TOYS_UPDATED = Pet.Changed
 handlers.LEARNED_SPELL_IN_TAB = RecipesChanged
-handlers.SKILL_LINES_CHANGED = RecipesChanged
+-- SKILL_LINES_CHANGED comes with every weapon or defense point as well: the recipes only change with a
+-- profession's rank (or a new or dropped profession).
+function coalesce.ProfSig()
+	profCache = nil
+	local parts = {}
+	for sub, p in pairs(MyProfessions()) do parts[#parts + 1] = sub .. ":" .. (p.rank or 0) .. ":" .. (p.max or 0) end
+	table.sort(parts)
+	return table.concat(parts, ",")
+end
+function handlers.SKILL_LINES_CHANGED()
+	local sig = coalesce.ProfSig()
+	if sig == coalesce.profSig then return end
+	coalesce.profSig = sig
+	RecipesChanged()
+end
 
 do
 	events = CreateFrame("Frame")

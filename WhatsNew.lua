@@ -51,6 +51,7 @@ ns.WhatsNew = {
 	{ 1, "Shared toolkit updated to BencepoUI 30 (a confirm dialog in the popup look, for ProfCD's questions later; Edit Mode panels can be redrawn by the addon); no visible change here." },
 	{ 1, "Simpler code in TransmogSweep itself: one reader for all item tooltips, shared helpers for the game's text patterns and the search boxes, unused internals removed. No visible change." },
 	{ "h", "Fixes" },
+	{ 1, "Known items in the bags: short stutters (about 50 ms with Baganator) while item data loads or a weapon skill goes up. Each retry for an item that was still loading tinted every button again and made Baganator redraw all of its buttons; now only the buttons of items that have loaded are tinted again, and Baganator redraws only when one of its items has an answer. A weapon or defense skill point no longer resets anything (only a profession's rank does), and learning an appearance, recipe or pet works out only that kind of item again." },
 	{ 1, "Set complete: the toast comes within a second or two of learning the last piece, also when the auction house was not opened this session (it could come 30 seconds to minutes later). The sets of the learned item are judged at once from the item names read before: game item sets as soon as every piece the item's tooltip lists is known by name, name sets after one full read of the collection, which now runs once in the background after login when it never ran. A look just learned counts as collected even while the game's collection is still catching up. The toast never waits for Edit Mode. /tsw debug sets prints the timing of each step in chat, for bug reports." },
 	{ 1, "Sets: sorting by a column now sorts every row by it, in both directions: To complete by the actual cost (sets under 1 gold no longer come after the 1000 gold ones; sets with nothing on sale last), Missing, Set, Collected and Auction house as well. Click a header again to reverse it." },
 	{ 1, "Sets: the scan's status and the summary under the list each keep one line and no longer lie on top of each other; a text too long for its room gets a slightly smaller font instead of being cut." },
@@ -69,4 +70,4 @@ ns.WhatsNew = {
 	{ 1, "Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload." },
 	{ 1, "Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet." },
 }
-ns.WhatsNewSum = "ec35e80e"
+ns.WhatsNewSum = "fa10a9c4"
