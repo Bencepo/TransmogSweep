@@ -12,7 +12,7 @@ TransmogSweep 2.0: a new look for the auction house tab and the settings, a Gall
 - When this addon causes a Lua error, a small message says so once per error and session (never in combat); a click opens the report.
 - What's new: after an update, once per version, a window lists the changes of that version. Switch "Show after an update" in it; the round sparkle button in the settings header opens it any time.
 - Share settings: Export gives your settings as one line of text, Import takes such a line and shows each change ("setting: now -> new") before anything is applied. Window positions, histories and records are not part of it.
-- Shared toolkit updated to BencepoUI 34.
+- Shared toolkit updated to BencepoUI 35: the round buttons in the settings header (What's new, Report a bug, Website) keep at least 14 px from the logo; with a long name they move closer to the edge and get a little smaller instead of touching it, the close button takes the same size.
 - Settings > General in two pages, picked with a small switch under the tabs: Known items (colours and ticks outside the auction house) and Sets & more (recipes, the set complete toast, the minimap button). Each page fits without scrolling, and the window opens on the page you used last.
 - Known items: gear, pets and other items show a small dot in the corner (tick when known); only recipes keep the tint over the whole icon.
 - Known items with Baganator: the tint moves with the items when you sort the bags; empty slots stay clear.

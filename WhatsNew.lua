@@ -10,7 +10,7 @@ ns.WhatsNew = {
 	{ 1, "When this addon causes a Lua error, a small message says so once per error and session (never in combat); a click opens the report." },
 	{ 1, "What's new: after an update, once per version, a window lists the changes of that version. Switch \"Show after an update\" in it; the round sparkle button in the settings header opens it any time." },
 	{ 1, "Share settings: Export gives your settings as one line of text, Import takes such a line and shows each change (\"setting: now -> new\") before anything is applied. Window positions, histories and records are not part of it." },
-	{ 1, "Shared toolkit updated to BencepoUI 34." },
+	{ 1, "Shared toolkit updated to BencepoUI 35: the round buttons in the settings header (What's new, Report a bug, Website) keep at least 14 px from the logo; with a long name they move closer to the edge and get a little smaller instead of touching it, the close button takes the same size." },
 	{ 1, "Settings > General in two pages, picked with a small switch under the tabs: Known items (colours and ticks outside the auction house) and Sets & more (recipes, the set complete toast, the minimap button). Each page fits without scrolling, and the window opens on the page you used last." },
 	{ 1, "Known items: gear, pets and other items show a small dot in the corner (tick when known); only recipes keep the tint over the whole icon." },
 	{ 1, "Known items with Baganator: the tint moves with the items when you sort the bags; empty slots stay clear." },
@@ -70,4 +70,4 @@ ns.WhatsNew = {
 	{ 1, "Unique appearances: when several items of one look cost the same, the same item (by name) is shown for it every time, also after a reload." },
 	{ 1, "Collectibles: battle pets sold in a pet cage are listed one row per pet, with the pet's name and icon, and checked against your pet journal. Before, all caged pets were one row (or missing), and buying could pick the cage of another pet." },
 }
-ns.WhatsNewSum = "fa10a9c4"
+ns.WhatsNewSum = "0806006e"
