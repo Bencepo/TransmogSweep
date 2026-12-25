@@ -2429,6 +2429,7 @@ local function StartScan()
 		Redraw()
 		return
 	end
+	ns.VF.Trace(info and "Scan on a list that already shows it: own scan" or ("own scan: " .. tostring(ns.VF.reason)))
 	SetStatus(store[mode].scanning)
 	SyncTicker()
 	Redraw()
@@ -2615,15 +2616,59 @@ function ns.VF.API()
 	return nil
 end
 
--- VendorFloor's last full scan of this session when it is complete and less than an hour old
--- (like a saved scan of our own), with the API
+-- Share of the auctions a VendorFloor scan may leave out (items whose data never loaded) and still
+-- count: VendorFloor stops waiting for the last 0.5 %, and their items have no data for us either.
+-- Dec 25: every scan of a big auction house ended with a few such auctions, "complete" was false
+-- and the Appearances list never took the scan.
+ns.VF.MAX_MISSING = 0.02
+
+-- Why VendorFloor's scan can or cannot be used now (ns.VF.reason, /tsw debug vf), and whether.
+function ns.VF.Usable(info)
+	if type(info) ~= "table" or type(info.time) ~= "number" then return false, "VendorFloor has no full scan in this session" end
+	local age = time() - info.time
+	if age >= KEEP_SCAN then return false, ("its full scan is %d min old (an hour at most)"):format(floor(age / 60)) end
+	if info.complete == false then
+		local missing, count = tonumber(info.missing), tonumber(info.count) or 0
+		if missing and count > 0 and missing > count * ns.VF.MAX_MISSING then
+			return false, ("its full scan left out %d of %d auctions"):format(missing, count)
+		end
+	end
+	return true, ("full scan of %s, %d auctions, %d items%s"):format(ns.VF.Clock(info.time), tonumber(info.count) or 0,
+		tonumber(info.keys) or 0, info.complete == false and (", " .. tostring(info.missing or "some") .. " auctions without item data left out") or "")
+end
+
+-- VendorFloor's last full scan of this session when it is (nearly) complete and less than an hour
+-- old (like a saved scan of our own), with the API
 function ns.VF.Info()
-	local api = ns.VF.API()
-	if not api or type(api.GetScanInfo) ~= "function" or type(api.IterateScan) ~= "function" then return nil end
+	local api = Global("VendorFloorAPI")
+	if type(api) ~= "table" then ns.VF.reason = "VendorFloor is not loaded" return nil end
+	if not ns.VF.API() then ns.VF.reason = "VendorFloor's API is older than version 1" return nil end
+	if type(api.GetScanInfo) ~= "function" or type(api.IterateScan) ~= "function" then
+		ns.VF.reason = "VendorFloor's API has no GetScanInfo/IterateScan"
+		return nil
+	end
 	local ok, info = pcall(api.GetScanInfo)
-	if not ok or type(info) ~= "table" or type(info.time) ~= "number" or info.complete == false then return nil end
-	if time() - info.time >= KEEP_SCAN then return nil end
+	if not ok then ns.VF.reason = "GetScanInfo failed: " .. tostring(info) return nil end
+	local usable, why = ns.VF.Usable(info)
+	ns.VF.reason = why
+	if not usable then return nil end
 	return info, api
+end
+
+-- /tsw debug vf: why VendorFloor's scan was or was not used, now and at each later decision.
+function ns.VF.Trace(what)
+	if not ns.VF.dbg then return end
+	Print(("|cff999999%.2f|r VendorFloor scan: %s"):format(GetTime(), tostring(what)))
+end
+
+function ns.VF.Debug()
+	ns.VF.dbg = not ns.VF.dbg
+	local info = ns.VF.Info()
+	Print("VendorFloor scan trace " .. (ns.VF.dbg and "on (until reload)." or "off."))
+	Print(("VendorFloor scan: %s: %s. Callback %s. List %s: %s, built %s."):format(info and "usable" or "not used",
+		tostring(ns.VF.reason), ns.VF.hooked and "registered" or "not registered", tostring(mode),
+		store[mode] and store[mode].src == "vf" and "VendorFloor scan" or "own scan",
+		dataAt and ns.VF.Clock(dataAt) or "never"))
 end
 
 function ns.VF.Clock(t) return date("%H:%M", t or time()) end
@@ -2670,7 +2715,8 @@ function ns.VF.Results(m)
 			link = type(e.link) == "string" and e.link or nil,
 		}
 	end, { classID = ns.VF.CLASSES })
-	if not ok then return nil end
+	if not ok then ns.VF.reason = "IterateScan failed" return nil end
+	ns.VF.Trace(("%d of the scan's items belong to the %s list"):format(#out, tostring(m)))
 	return info, out
 end
 
@@ -2684,9 +2730,11 @@ function ns.VF.Rebuild()
 		return
 	end
 	if not ns.VF.Info() then
+		ns.VF.Trace("not used: " .. tostring(ns.VF.reason))
 		ns.VF.due = nil
 		return
 	end
+	ns.VF.Trace("building the list from it: " .. tostring(ns.VF.reason))
 	StartScan()
 end
 
@@ -2704,12 +2752,18 @@ function ns.VF.Check()
 	if info and (not dataAt or dataAt < info.time) then
 		ns.VF.due = true
 		ns.VF.Rebuild()
+	elseif info then
+		ns.VF.Trace("the list is already as new as it (" .. ns.VF.Clock(dataAt) .. ")")
+	else
+		ns.VF.Trace("not used: " .. tostring(ns.VF.reason))
 	end
 end
 
 -- "ScanDone": VendorFloor has a new full scan
 function ns.VF.OnScanDone(info)
-	if type(info) == "table" and info.complete == false then return end
+	local usable, why = ns.VF.Usable(info)
+	ns.VF.Trace("ScanDone: " .. why)
+	if not usable then return end
 	ns.VF.due = true
 	ns.VF.Rebuild()
 end
@@ -5334,6 +5388,7 @@ do
 	SlashCmdList.TRANSMOGSWEEP = function(msg)
 		_G.LibStub("BencepoUI-1.0"):Trail(ADDON, "/tsw " .. tostring(msg or ""))
 		if type(msg) == "string" and msg:lower():match("^%s*sets%s*$") then return Sets.Debug() end
+		if type(msg) == "string" and msg:lower():match("^%s*debug%s+vf%s*$") then return ns.VF.Debug() end
 		if type(msg) == "string" and msg:lower():match("^%s*debug%s+sets%s*$") then
 			Sets.dbg = not Sets.dbg
 			return Print("Set complete trace " .. (Sets.dbg and "on (until reload)." or "off."))
