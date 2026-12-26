@@ -54,6 +54,7 @@ local defaults = {
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
 	showVendor = false,  -- vendor price column (off: of little use for most players)
+	showDE = true,       -- appearances: the disenchant value (needs VendorFloor's API)
 	gallery = true,      -- the list as a gallery of large icons (off: rows with columns)
 	maxNet = "off",      -- appearances: most an item may cost after selling it to a vendor (copper), "off": no limit
 	setsView = false,    -- the Sets view instead of the appearances (it uses the appearance scan)
@@ -168,7 +169,8 @@ function ns.FitLine(fs)
 	fs:SetFont(font, size, flags)
 	local room = fs:GetWidth()
 	if not room or room <= 0 then return end
-	while size > 8 and fs:GetStringWidth() > room do
+	-- the unbounded width: GetStringWidth of a cut line can stop at the room's edge
+	while size > 8 and ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth()) > room do
 		size = size - 1
 		fs:SetFont(font, size, flags)
 	end
@@ -1152,6 +1154,16 @@ do
 		count = function(e) return e.n or 0 end,
 		price = function(e) return e.price or 0 end,
 		vendor = function(e) return VendorOf(e) - (e.price or 0) end, -- profit when sold to a vendor
+		-- profit when disenchanted; without a value behind every other
+		de = function(e)
+			local v = ns.VF.sortValues[e]
+			if v == nil then
+				local value = ns.VF.DEValue(e)
+				v = value and value - (e.price or 0) or -math.huge
+				ns.VF.sortValues[e] = v
+			end
+			return v
+		end,
 	}
 	local sortGet = SORT_FIELDS.price
 	local sortDesc = false
@@ -1172,8 +1184,11 @@ do
 	SortView = function()
 		local s = db.sort
 		local sKey = s and s.key or (not s and "price")
-		sortGet = SORT_FIELDS[sKey] or SORT_FIELDS.price
 		sortDesc = (s and s.desc) and true or false
+		-- sorted by a column that is not there now (recipes, no VendorFloor): by price
+		if sKey == "de" and not ns.VF.DEOn() then sKey, sortDesc = "price", false end
+		sortGet = SORT_FIELDS[sKey] or SORT_FIELDS.price
+		if sKey == "de" then wipe(ns.VF.sortValues) end
 		tsort(view, CompareView)
 	end
 end
@@ -2622,6 +2637,43 @@ end
 -- and the Appearances list never took the scan.
 ns.VF.MAX_MISSING = 0.02
 
+ns.VF.sortValues = {} -- entry -> disenchant profit, for one sort
+ns.VF.ICON = "|TInterface\\Icons\\INV_Enchant_Disenchant:12:12|t " -- marks the value on a gallery tile
+-- green arrow up (VendorFloor's mark for a gain): the library's chevron, flipped
+ns.VF.UP = "|TInterface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\chevron_down:12:12:0:0:32:32:0:32:32:0:108:197:140|t"
+
+-- Is the disenchant value shown? Appearances only (recipes and collectibles cannot be
+-- disenchanted), with the setting on and a VendorFloor that has the function.
+function ns.VF.DEOn()
+	if not db.showDE or mode ~= "mog" or Sets.on then return false end
+	local api = ns.VF.API()
+	return api ~= nil and type(api.GetDisenchantValue) == "function"
+end
+
+-- What disenchanting the entry's item brings, from VendorFloor; nil: nothing to show.
+function ns.VF.DEValue(e)
+	local api = ns.VF.API()
+	if not (api and api.GetDisenchantValue) then return nil end
+	local ok, v = pcall(api.GetDisenchantValue, e.suffixLink or e.link or e.id)
+	if ok and type(v) == "number" and v > 0 then return v end
+	return nil
+end
+
+-- The value in coins, with the arrow when it pays the price back (the look is then free).
+function ns.VF.DEText(e)
+	local v = ns.VF.DEValue(e)
+	if not v then return "" end
+	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	local text = UI and UI.Coins and UI:Coins(v) or tostring(v)
+	if e.price and v >= e.price then text = text .. " " .. ns.VF.UP end
+	return text
+end
+
+-- VendorFloor has new prices: the values on screen follow (the order stays until the next build).
+function ns.VF.OnPrices()
+	if ui and ui:IsShown() and ns.VF.DEOn() then Redraw() end
+end
+
 -- Why VendorFloor's scan can or cannot be used now (ns.VF.reason, /tsw debug vf), and whether.
 function ns.VF.Usable(info)
 	if type(info) ~= "table" or type(info.time) ~= "number" then return false, "VendorFloor has no full scan in this session" end
@@ -2774,6 +2826,7 @@ function ns.VF.Hook()
 	local api = ns.VF.API()
 	if not api or type(api.RegisterCallback) ~= "function" then return end
 	if pcall(api.RegisterCallback, ns.VF, "ScanDone", ns.VF.OnScanDone) then ns.VF.hooked = true end
+	pcall(api.RegisterCallback, ns.VF, "PricesUpdated", ns.VF.OnPrices)
 end
 
 ---------------------------------------------------------------------------
@@ -3522,16 +3575,17 @@ UpdateBuyButton = function()
 end
 
 local HEADS = {
-	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
-	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
-	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
-	set = { name = L["Set"], price = L["To complete"], vendor = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
+	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
+	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
+	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
+	set = { name = L["Set"], price = L["To complete"], vendor = "", de = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
 }
 
 -- One row of the Sets view: a set (chevron, name, collected, missing, cost) or one of its pieces.
 function Sets.DrawRow(row, x)
 	local art = "Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\"
 	row.vendor:SetText("")
+	row.de:SetText("")
 	row.level:SetText("")
 	if x.kind == "set" then
 		local first = x.rows[1] and x.rows[1].piece
@@ -3621,6 +3675,9 @@ local function RedrawRows()
 			else
 				row.vendor:SetText("")
 			end
+			row.de:SetText(ui.deOn and ns.VF.DEText(e) or "")
+			-- narrow columns (vendor and disenchant both on): a smaller font, never cut
+			for _, fs in ipairs({ row.name, row.price, row.vendor, row.de, row.type, row.slot }) do ns.FitLine(fs) end
 			row.sel:SetShown(e == selected)
 			row:Show()
 		else
@@ -3634,6 +3691,7 @@ local function RedrawChrome()
 	local sKey = s and s.key or (not s and "price")
 	local sDesc = s and s.desc
 	if Sets.on then sKey, sDesc = Sets.SortKey() end
+	if sKey == "de" and not ui.deOn then sKey, sDesc = "price", false end
 	local heads = HEADS[Sets.on and "set" or mode]
 	for key, h in pairs(ui.headers) do
 		h.text = heads[key] or h.text
@@ -3720,6 +3778,12 @@ end
 
 Redraw = function()
 	if not ui or not ui:IsShown() then return end
+	-- the disenchant column comes and goes with the list, the setting and VendorFloor
+	local de = ns.VF.DEOn()
+	if ui.deOn ~= de then
+		ui.deOn = de
+		if ui.tiles then ns.LayoutGallery() end
+	end
 	if dirty and not buy.state then BuildView() end
 	if scrollTo and selected then
 		-- keep the item being bought in sight
@@ -3829,23 +3893,27 @@ function Sets.Tip(row, x)
 end
 
 local COLUMNS = {
-	-- key, header, width with the vendor column, width without it, justify
-	{ "price", L["Price"], 120, 120, "RIGHT" },
-	{ "vendor", L["Vendor"], 100, 0, "RIGHT" },
-	{ "count", L["Auctions"], 56, 64, "RIGHT" },
-	{ "level", L["Level"], 40, 40, "RIGHT" },
-	{ "type", L["Type"], 90, 100, "LEFT" },
-	{ "slot", L["Slot"], 90, 100, "LEFT" },
+	-- key, header, width with the vendor or disenchant column, width without them, justify,
+	-- width with both (nil: as with one)
+	{ "price", L["Price"], 120, 120, "RIGHT", 100 },
+	{ "vendor", L["Vendor"], 100, 0, "RIGHT", 90 },
+	{ "de", L["Disenchant"], 100, 0, "RIGHT", 96 },
+	{ "count", L["Auctions"], 56, 64, "RIGHT", 52 },
+	{ "level", L["Level"], 40, 40, "RIGHT", 34 },
+	{ "type", L["Type"], 90, 100, "LEFT", 76 },
+	{ "slot", L["Slot"], 90, 100, "LEFT", 70 },
 }
 
--- Places the columns from the right; the vendor column is optional (setting).
+-- Places the columns from the right; the vendor (setting) and disenchant columns are optional.
 local function ApplyColumns()
 	if not ui or not ui.rows then return end
-	local on = db.showVendor and true or false
-	if not on and db.sort and db.sort.key == "vendor" then db.sort = nil end
+	local vendor, de = db.showVendor and true or false, ns.VF.DEOn()
+	if not vendor and db.sort and db.sort.key == "vendor" then db.sort = nil end
 	local x = -22
 	for _, c in ipairs(COLUMNS) do
-		local key, w = c[1], on and c[3] or c[4]
+		local key = c[1]
+		local w = (vendor and de and c[6]) or ((vendor or de) and c[3]) or c[4]
+		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
 		local shown = w > 0
 		local h = ui.headers[key]
 		h:SetShown(shown)
@@ -4262,7 +4330,7 @@ local function BuildUI()
 			if s.key == key then
 				s.desc = not s.desc
 			else
-				db.sort = { key = key, desc = key == "count" or key == "level" or key == "vendor" }
+				db.sort = { key = key, desc = key == "count" or key == "level" or key == "vendor" or key == "de" }
 			end
 			Changed()
 		end)
@@ -4443,10 +4511,14 @@ local function BuildUI()
 		t.icon:SetPoint("TOP", 0, -3)
 		t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		t.price:SetPoint("BOTTOM", 0, 3)
-		t.price:SetPoint("LEFT", 2, 0)
-		t.price:SetPoint("RIGHT", -2, 0)
+		t.price:SetPoint("BOTTOMLEFT", 2, 3)
+		t.price:SetPoint("BOTTOMRIGHT", -2, 3)
 		t.price:SetWordWrap(false)
+		-- the disenchant value, under the price (ns.LayoutGallery moves the price up for it)
+		t.de = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		t.de:SetPoint("BOTTOMLEFT", 2, 3)
+		t.de:SetPoint("BOTTOMRIGHT", -2, 3)
+		t.de:SetWordWrap(false)
 		t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -1)
 		t.name:SetPoint("LEFT", 3, 0)
@@ -4489,6 +4561,9 @@ local function BuildUI()
 		t.price:SetFontObject("GameFontHighlight")
 		t.price:SetText(Money(e.price))
 		if t.price:IsTruncated() then t.price:SetFontObject("GameFontHighlightSmall") end
+		local de = ui.deOn and ns.VF.DEText(e) or ""
+		t.de:SetText(de ~= "" and (ns.VF.ICON .. de) or "")
+		ns.FitLine(t.de)
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
 	end
@@ -4498,14 +4573,15 @@ local function BuildUI()
 		if ui.headSep then ui.headSep:SetShown(not on) end
 		if not on then ApplyColumns() return end
 		-- four rows fill the list: tile height = (list height - 3 gaps) / 4; a very low window shows fewer
-		local TW, GAP, ROWS, MIN_TH = 112, 4, 4, 58
+		local deLine = ns.VF.DEOn() and 13 or 0 -- a second line for the disenchant value
+		local TW, GAP, ROWS, MIN_TH = 112, 4, 4, 58 + deLine
 		local w, h = ui.list:GetWidth() - 24, ui.list:GetHeight() - 16
 		local cols = max(1, floor((w + GAP) / (TW + GAP)))
 		local tileRows = ROWS
 		while tileRows > 1 and floor((h - (tileRows - 1) * GAP) / tileRows) < MIN_TH do tileRows = tileRows - 1 end
 		local TH = max(MIN_TH, floor((h - (tileRows - 1) * GAP) / tileRows))
 		-- the icon gives way first, so that two lines of name and the price always fit
-		local iconSize = max(18, min(32, TH - 3 - 1 - 24 - 1 - 14 - 3))
+		local iconSize = max(18, min(32, TH - 3 - 1 - 24 - 1 - 14 - 3 - deLine))
 		cols = min(cols, #ui.tiles)
 		tileRows = min(tileRows, floor(#ui.tiles / cols))
 		ui.galleryCols = cols
@@ -4517,6 +4593,10 @@ local function BuildUI()
 			t:SetSize(tw, TH)
 			t.iconSize = iconSize
 			t.icon:SetSize(iconSize, iconSize)
+			t.price:ClearAllPoints()
+			t.price:SetPoint("BOTTOMLEFT", 2, 3 + deLine)
+			t.price:SetPoint("BOTTOMRIGHT", -2, 3 + deLine)
+			t.de:SetShown(deLine > 0)
 			t:SetPoint("TOPLEFT", 8 + c * (tw + GAP), -8 - r * (TH + GAP))
 			if i > rowsShown then t:Hide() end
 		end
@@ -5094,7 +5174,7 @@ do
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
 
 		w:Tab("ah")
-		sec = w:Section("ah", L["Auction house"], 104, "gavel")
+		sec = w:Section("ah", L["Auction house"], 128, "gavel")
 		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
 			function() return SmallTab() end, function(v)
 				db.smallTab = v and true or false
@@ -5103,6 +5183,12 @@ do
 		sec:Check(X, -32, L["Vendor price column"], L["Shows what a vendor pays for each item, in green when that is more than the auction price. Sort by it for the profit."],
 			function() return db.showVendor end, function(v)
 				db.showVendor = v and true or false
+				ApplyColumns()
+				Changed()
+			end)
+		sec:Check(X, -56, L["Show disenchant value"], L["Appearances: what disenchanting an item brings, from VendorFloor's prices (needs VendorFloor). A green arrow: it pays the price back, so the look costs nothing."],
+			function() return db.showDE end, function(v)
+				db.showDE = v and true or false
 				ApplyColumns()
 				Changed()
 			end)
@@ -5136,7 +5222,7 @@ do
 			if type(v) ~= "number" then return "off" end
 			return v < 0 and "profit" or "cost"
 		end
-		local netMode = sec:Dropdown(X, -58, L["Max cost after vendoring"], 140, {
+		local netMode = sec:Dropdown(X, -82, L["Max cost after vendoring"], 140, {
 			{ "off", L["No limit"] },
 			{ "cost", L["Cost up to"] },
 			{ "profit", L["Profit of at least"] },
