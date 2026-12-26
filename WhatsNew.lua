@@ -2,30 +2,6 @@
 -- The "What's new" window of BencepoUI shows these lines once after an update.
 local _, ns = ...
 ns.WhatsNew = {
-	{ "p", "TransmogSweep 2.0: transmog sets, known items marked outside the auction house, a Gallery view, a set complete toast, VendorFloor's full scan as the base, and a new look." },
-	{ "h", "New" },
-	{ 1, "Sets: a fourth list next to Appearances, Recipes and Collectibles. Per transmog set: the pieces you have, the ones you miss, which of them are on sale and what completing the set costs. Near complete or cheapest first; click a set for its pieces, click a piece to check and buy it. Game item sets come first, other gear forms sets by its name." },
-	{ 1, "Set complete: a toast with the set's name, a piece's icon and a sound when an appearance you learn completes a set. Click it at the auction house to open Sets; move it in Edit Mode." },
-	{ 1, "Known items outside the auction house: at merchants, in your bags, bank, mail and guild bank. Green with a tick for what your character knows, amber for later (skill or level too low), red for what it can never use. Each place, colour and opacity can be set. Works with the game's bags and with Baganator. Replaces \"Already Known?\"." },
-	{ 1, "Gallery view: large icons with name and price, the default; switch to List at the bottom." },
-	{ 1, "VendorFloor's full scan: with VendorFloor installed and a full scan of the last hour, the lists are built from it instead of a search of their own, and rebuilt when VendorFloor scans again. Buying still checks the live auction and needs your click." },
-	{ 1, "Caged battle pets are listed one row per pet and checked against your pet journal." },
-	{ 1, "Settings in tabs: List, Auction house, Known items and Look, with Export and Import at the bottom." },
-	{ 1, "Share settings: Export gives your settings as one line of text; Import shows every change before anything is applied." },
-	{ 1, "What's new: after an update a window lists the changes once; the sparkle button in the settings header opens it any time." },
-	{ 1, "Report a bug: the bug button in the settings header gives the link for a new issue and a report to copy (version, client, the errors the addon caught). When the addon causes a Lua error, a small message says so once (never in combat)." },
-	{ 1, "Window look: opacity, background colour (or none) and an accent colour of your own." },
-	{ 1, "Commands: /ts and /tsw open the settings." },
-	{ "h", "Look" },
-	{ 1, "The tab in a new look in TransmogSweep purple (styles Logo, Slate, Graphite): its own header with the logo, the lists as a switch, symbols on the buttons, flat panels. Style \"Blizzard (game look)\" keeps the old look." },
-	{ 1, "Drag the header (or the game's title bar) to move the whole auction house; it opens there next time. Right-click the header puts it back." },
-	{ 1, "No text is cut off any more." },
-	{ "h", "Fixes" },
-	{ 1, "No more taint: opening the settings from the game's options no longer closes them, and the game's popups and Escape menu stay untouched (no more blocked actions)." },
-	{ 1, "No more short stutters in the bags while item data loads, also with Baganator." },
-	{ 1, "Random suffix items (\"of the Bear\") show and check the suffix that is actually on sale." },
-	{ 1, "Buying stops after three items in a row that are gone and asks for a new scan." },
-	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
-	{ 1, "Unique appearances show the same item each time." },
+	{ 1, "Long set and item names are no longer cut off in the list." },
 }
-ns.WhatsNewSum = "2c494ae2"
+ns.WhatsNewSum = "9c4014e3"
