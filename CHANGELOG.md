@@ -4,6 +4,7 @@
 
 - Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value.
 - Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons.
+- Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought).
 
 ## 2.0.1
 

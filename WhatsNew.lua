@@ -4,6 +4,7 @@ local _, ns = ...
 ns.WhatsNew = {
 	{ 1, "Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value." },
 	{ 1, "Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons." },
+	{ 1, "Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought)." },
 	{ "h", "Version 2.0.1" },
 	{ 1, "Long set and item names are no longer cut off in the list." },
 	{ "h", "Version 2.0.0" },
@@ -33,4 +34,4 @@ ns.WhatsNew = {
 	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
 	{ 1, "Unique appearances show the same item each time." },
 }
-ns.WhatsNewSum = "a355faa6"
+ns.WhatsNewSum = "9e25233e"

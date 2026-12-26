@@ -3329,7 +3329,8 @@ end
 
 local function HideAppearance(e)
 	db.hidden[HideKey(e)] = true
-	if selected == e then
+	-- a purchase under way stays: its confirmation still has to be taken
+	if selected == e and buy.state ~= "buying" then
 		selected = nil
 		wipe(buy)
 		SyncTicker()
