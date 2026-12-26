@@ -3922,7 +3922,7 @@ local function ApplyColumns()
 		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
 		local shown = w > 0
 		local h = ui.headers[key]
-		h:SetShown(shown)
+		h:SetShown(shown and not ns.Tiles()) -- the gallery has no column headers
 		if shown then
 			h:ClearAllPoints()
 			h:SetWidth(w)
