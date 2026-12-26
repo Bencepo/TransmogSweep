@@ -4128,18 +4128,20 @@ function ns.ModernLook()
 	-- its tabs at the bottom in our look
 	local function blizzParts()
 		local a = AuctionHouseFrame
-		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer } or {}
+		-- the money at the bottom left shone through our footer
+		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer,
+			a.MoneyFrameBorder, a.MoneyFrameInset, a.MoneyFrame } or {}
 	end
 	ui:HookScript("OnShow", function()
 		for _, p in pairs(blizzParts()) do
-			if p.SetAlpha then p:SetAlpha(0) end
+			if type(p) == "table" and p.SetAlpha then p:SetAlpha(0) end
 		end
 		UI:SkinAHTabs(ui.T, tabButton)
 		UI:SkinCloseButton(AuctionHouseFrame.CloseButton or AuctionHouseFrameCloseButton, ui.T, ui.art)
 	end)
 	ui:HookScript("OnHide", function()
 		for _, p in pairs(blizzParts()) do
-			if p.SetAlpha then p:SetAlpha(1) end
+			if type(p) == "table" and p.SetAlpha then p:SetAlpha(1) end
 		end
 		UI:UnskinAHTabs(tabButton)
 		UI:UnskinCloseButton(AuctionHouseFrame and (AuctionHouseFrame.CloseButton or AuctionHouseFrameCloseButton))
@@ -4360,6 +4362,12 @@ local function BuildUI()
 			h:SetWidth(c[3])
 		end)
 		h.label:SetJustifyH(c[5])
+		if c[5] == "RIGHT" then
+			-- one line, into the gap on the left when the sort arrow needs more than a narrow column
+			h.label:ClearAllPoints()
+			h.label:SetPoint("RIGHT")
+			h.label:SetWordWrap(false)
+		end
 	end
 	local sep = list:CreateTexture(nil, "ARTWORK")
 	sep:SetColorTexture(C.line[1], C.line[2], C.line[3], 0.6)

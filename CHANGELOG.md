@@ -5,6 +5,8 @@
 - Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value.
 - Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons.
 - Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought).
+- List: the sort arrow stays on the header's line in narrow columns, and the auction house's money no longer shines through at the bottom left.
+- Auction house tabs: long names are no longer cut ("TransmogSwe...").
 - Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once.
 
 ## 2.0.1
