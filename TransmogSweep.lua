@@ -90,7 +90,7 @@ local store = {
 	mog = { items = {}, listed = 0, saveKey = "last",
 		scanning = L["Scanning weapons and armor …"],
 		done = L["Scan done: %d uncollected appearances among %d items of gear."],
-		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."],
+		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes about a minute."],
 		info = L["%d appearances listed · %d items of gear in the scan · scanned %s"] },
 	recipe = { items = {}, listed = 0, saveKey = "lastRecipe",
 		scanning = L["Scanning recipes …"],
@@ -4183,7 +4183,7 @@ local function BuildUI()
 	ui.scan = FlatButton(ui, 120, 24, true)
 	ui.scan:SetPoint("TOPLEFT", 64, -8)
 	ui.scan:SetScript("OnClick", StartScan)
-	Tip(ui.scan, L["Scan"], L["Reads all weapons and armor on the auction house, grouped by item. Takes a few seconds and can be repeated any time."])
+	Tip(ui.scan, L["Scan"], L["Reads what this list needs from the auction house: weapons and armor (about a minute), recipes or collectibles (a few seconds). Can be repeated any time."])
 
 	local search = CreateFrame("EditBox", nil, ui, "SearchBoxTemplate")
 	search:SetSize(170, 22)

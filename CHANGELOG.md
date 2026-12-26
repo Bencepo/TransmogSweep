@@ -6,6 +6,7 @@
 - Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons.
 - Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought).
 - List: the sort arrow stays on the header's line in narrow columns, and the auction house's money no longer shines through at the bottom left.
+- Scan: the tooltip names what each list reads and how long it takes.
 - Auction house tabs: long names are no longer cut ("TransmogSwe...").
 - Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once.
 
