@@ -1170,6 +1170,8 @@ do
 
 	local function CompareView(a, b)
 		local x, y = sortGet(a), sortGet(b)
+		-- no disenchant value (-math.huge): behind every other, ascending and descending
+		if x ~= y and (x == -math.huge or y == -math.huge) then return y == -math.huge end
 		if x == y then
 			-- a fixed order for ties (same price, same slot …): the list must not reshuffle
 			-- between two builds, or "the next row" changes under the cursor
