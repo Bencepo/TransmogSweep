@@ -3593,6 +3593,11 @@ function Sets.DrawRow(row, x)
 		local chevron = "|T" .. art .. (Sets.open[x.set.setID] and "chevron_down" or "chevron_right") .. ":12:12|t "
 		local label = x.set.label and x.set.label ~= "" and (" |cffa38fb8" .. x.set.label .. "|r") or ""
 		row.name:SetText(chevron .. (x.set.name or "?") .. label)
+		ns.FitLine(row.name)
+		-- still cut: without the "game set" note (the tooltip has it)
+		if label ~= "" and row.name.IsTruncated and row.name:IsTruncated() then
+			row.name:SetText(chevron .. (x.set.name or "?"))
+		end
 		row.name:SetTextColor(unpack(C.text))
 		row.slot:SetText(("%d/%d"):format(x.have, x.total))
 		row.type:SetText(x.onAH > 0 and L["%d on sale"]:format(x.onAH) or L["none on sale"])
@@ -3683,6 +3688,7 @@ local function RedrawRows()
 		else
 			row:Hide()
 		end
+		if e then ns.FitLine(row.name) end
 	end
 end
 

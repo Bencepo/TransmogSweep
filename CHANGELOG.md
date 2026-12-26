@@ -4,6 +4,10 @@
 
 - Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value.
 
+## 2.0.1
+
+- Long set and item names are no longer cut off in the list.
+
 ## 2.0.0
 
 TransmogSweep 2.0: transmog sets, known items marked outside the auction house, a Gallery view, a set complete toast, VendorFloor's full scan as the base, and a new look.
