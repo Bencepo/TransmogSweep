@@ -3641,6 +3641,8 @@ function ns.SetName(fs, e)
 	if qc then fs:SetTextColor(qc.r, qc.g, qc.b) else fs:SetTextColor(1, 1, 1) end
 end
 
+ns.ROW_TEXTS = { "name", "price", "vendor", "de", "count", "type", "slot" }
+
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
@@ -3683,14 +3685,16 @@ local function RedrawRows()
 				row.vendor:SetText("")
 			end
 			row.de:SetText(ui.deOn and ns.VF.DEText(e) or "")
-			-- narrow columns (vendor and disenchant both on): a smaller font, never cut
-			for _, fs in ipairs({ row.name, row.price, row.vendor, row.de, row.type, row.slot }) do ns.FitLine(fs) end
 			row.sel:SetShown(e == selected)
 			row:Show()
 		else
 			row:Hide()
 		end
-		if e then ns.FitLine(row.name) end
+		-- narrow columns (vendor and disenchant both on): a smaller font, never cut. Every row, the
+		-- Sets view too: a row reused from there must get its own size back.
+		if e then
+			for _, key in ipairs(ns.ROW_TEXTS) do ns.FitLine(row[key]) end
+		end
 	end
 end
 
