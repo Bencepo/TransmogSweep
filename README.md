@@ -18,12 +18,14 @@
 - **Cost after vendoring.** Type any limit, e.g. "cost up to 10s" or "profit of at least 50s": auction price minus what a vendor pays. An optional vendor column shows the vendor price and sorts by profit.
 - **Recipes.** A second list: unlearned recipes for your character's professions, cheapest first. "Learnable now" keeps it to what your skill allows today.
 - **Collectibles.** A third list: companion pets, mounts and toys your account has not collected yet, cheapest first.
+- **Sets.** A fourth list: per transmog set the pieces you have, the ones you miss, which are on sale and what completing it costs. A message tells you when a set is complete.
+- **Gallery or list.** Large icons with name and price, or one row per item.
 - **Known items outside the auction house.** At merchants, in your bags, bank, mail and guild bank: green with a tick for what your character knows, amber for later (skill or level too low), red for what it can never use. Each place and colour can be set. Works with the game's bags and with Baganator.
 - **Buy top to bottom.** "Start buying" checks the first item, the next click buys it, then the next row is checked by itself.
 
 ## How to use
 
-- Open the auction house, click the TransmogSweep tab, pick Appearances, Recipes or Collectibles, press Scan.
+- Open the auction house, click the TransmogSweep tab, pick Appearances, Recipes, Collectibles or Sets, press Scan.
 - Ctrl+click previews an item, right-click hides a look, Alt+click shows a diagnosis for bug reports.
 - The minimap button opens the settings; it can be turned off there.
 
