@@ -1550,16 +1550,20 @@ Sets.ORDER = { head = 1, shoulder = 2, back = 3, chest = 4, wrist = 5, hands = 6
 Sets.TYPE = { "cloth", "leather", "mail", "plate" } -- armour subclass 1-4
 Sets.WORDS = {
 	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,"
-		.. "headband,headpiece,headdress,headguard,hat,skullcap,bandana,barbute",
-	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion",
-	back = "cloak,cape,drape,shroud,mantle",
+		.. "headband,headpiece,headdress,headguard,hat,eyepatch,skullcap,bandana,barbute,"
+		.. "coronet,cover,headwrap,headgear,turban,halo,wreath",
+	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion,pads",
+	back = "cloak,cape,drape,drapes,cover,shroud,mantle",
 	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,"
-		.. "raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine",
-	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards",
-	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands",
-	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band",
-	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps",
-	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots",
+		.. "raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine,"
+		.. "wraps,wrap,surcoat,chain,blouse,gown,dress,rags",
+	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards,armsplints,bands",
+	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands,gauntlet,handgrips,wraps",
+	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band,strap",
+	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps,"
+		.. "woolies,woollies,sarong,loincloth,pantaloons",
+	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots,"
+		.. "ankleguards,anklewraps,moccasins,hooves,wraps",
 }
 Sets.MATERIAL = { cloth = true, silk = true, leather = true, mail = true, chain = true, scale = true, plate = true }
 Sets.GENERIC = { heavy = true, light = true, fine = true, sturdy = true, rough = true, simple = true, thick = true,
@@ -4691,6 +4695,7 @@ end
 -- due in combat waits for PLAYER_REGEN_ENABLED (registered only while one waits).
 ---------------------------------------------------------------------------
 Sets.learned, Sets.fresh, Sets.bySource, Sets.byVisual, Sets.apiSets, Sets.toastWait = {}, {}, {}, {}, {}, {}
+Sets.newLook, Sets.toasted = {}, {} -- looks first learned this session; set keys toasted this session
 Sets.direct = {} -- source -> true once Sets.Direct judged it, or the tries while its item loads
 
 -- Which sets hold each source and look: item sets, name sets and the game's sets (when used).
@@ -4755,19 +4760,61 @@ function Sets.LearnedPiece(set)
 	return nil
 end
 
+-- Was this look missing until source was learned just now? Asked at the event, before the caches of
+-- the collection are emptied: no other item with the look is collected.
+function Sets.IsNewLook(source, visual)
+	if not visual then return true end
+	if Sets.newLook["v" .. visual] or known.vis[visual] == false then return true end
+	local okI, si = pcall(TC.GetSourceInfo, source)
+	local itemID = okI and type(si) == "table" and si.itemID
+	local ok, list = pcall(TC.GetAllAppearanceSources, visual)
+	for _, other in ipairs(ok and type(list) == "table" and list or Sets.none) do
+		if other ~= source and SourceKnown(other) then
+			local okO, oi = pcall(TC.GetSourceInfo, other)
+			if okO and type(oi) == "table" and oi.itemID ~= itemID then return false end
+		end
+	end
+	return true
+end
+
+-- Was the piece collected before the looks learned this session?
+function Sets.PieceBefore(p)
+	local new = Sets.newLook
+	if not (new[p.source] or (p.visual and new["v" .. p.visual])) and Sets.PieceKnown({ source = p.source, visual = p.visual }) then
+		return true
+	end
+	for _, a in ipairs(p.alts or Sets.none) do
+		if Sets.PieceBefore(a) then return true end
+	end
+	return false
+end
+
+-- Is the mark of a complete set right? One from before this session is wrong when a piece was still
+-- missing until a look learned now (Dec 28: marks from half-read lists kept the toast away).
+function Sets.MarkHolds(key, pieces)
+	if not db.setsDone[key] then return false end
+	if Sets.toasted[key] or not next(Sets.newLook) then return true end
+	for _, p in ipairs(pieces) do
+		if not Sets.PieceBefore(p) then return false end
+	end
+	return true
+end
+
 -- One set: newly complete is marked; with a look learned this session it also toasts. A mark on a
 -- set that lacks a piece is wrong (it would keep the toast away for good) and goes.
 function Sets.CheckOne(set)
 	local key = tostring(set.setID)
 	local ok, n = Sets.Complete(set)
-	if db.setsDone[key] then
-		if not ok and Sets.Pieces(set.setID) then db.setsDone[key] = nil end
+	if not ok then
+		if db.setsDone[key] and Sets.Pieces(set.setID) then db.setsDone[key] = nil end
 		return
 	end
-	if not ok then return end
+	if Sets.MarkHolds(key, Sets.Pieces(set.setID)) then return end
 	db.setsDone[key] = time()
 	local item = Sets.LearnedPiece(set)
-	if item then Sets.Announce(set, n, type(item) == "number" and item or nil) end
+	if item then
+		Sets.toasted[key] = true Sets.Announce(set, n, type(item) == "number" and item or nil)
+	end
 end
 
 -- All sets of the list: the first run marks those already complete (no toast without a look
@@ -4792,10 +4839,15 @@ end
 
 -- TRANSMOG_COLLECTION_SOURCE_ADDED: noted, checked a second later (several at once: one check).
 function Sets.Learn(source, visual)
+	if Sets.IsNewLook(source, visual) then
+		Sets.newLook[source] = true
+		if visual then Sets.newLook["v" .. visual] = true end
+	end
 	Sets.learned[source] = true
 	if visual then Sets.learned["v" .. visual] = true end
 	Sets.fresh[source] = visual or false
-	Sets.Trace("SOURCE_ADDED %s (look %s)", tostring(source), tostring(visual))
+	Sets.Trace("SOURCE_ADDED %s (look %s, %s)", tostring(source), tostring(visual),
+		Sets.newLook[source] and "new" or "known before")
 	if Sets.learnTimer then return end
 	Sets.learnTimer = true
 	C_Timer.After(0.3, Sets.Learned)
@@ -4934,10 +4986,6 @@ end
 -- One set built here: complete and not toasted before -> marked and toasted (once per set, the same
 -- key as in Sets.Group, so the list's later check finds it done).
 function Sets.Judge(id, list, perLook, itemID, name)
-	if db.setsDone[id] then
-		Sets.Trace("Judge %s: toasted before", id)
-		return
-	end
 	local pieces = Sets.Slot(list, perLook)
 	if not pieces[2] then
 		Sets.Trace("Judge %s: fewer than two pieces", id)
@@ -4950,6 +4998,10 @@ function Sets.Judge(id, list, perLook, itemID, name)
 			return
 		end
 	end
+	if Sets.MarkHolds(id, pieces) then
+		Sets.Trace("Judge %s: complete before", id)
+		return
+	end
 	Sets.Trace("Judge %s: complete, %d pieces", id, #pieces)
 	local set = Sets.made[id] or { setID = id, classMask = 0 }
 	Sets.made[id] = set
@@ -4957,7 +5009,7 @@ function Sets.Judge(id, list, perLook, itemID, name)
 	set.name = set.name or name(list)
 	set.fits = Sets.Fits(pieces)
 	if not Sets.pieces[id] then Sets.pieces[id] = pieces end
-	db.setsDone[id] = time()
+	db.setsDone[id], Sets.toasted[id] = time(), true
 	Sets.Announce(set, #pieces, itemID)
 end
 
