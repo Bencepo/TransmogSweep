@@ -8,6 +8,7 @@ ns.WhatsNew = {
 	{ 1, "Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought)." },
 	{ 1, "List: the sort arrow stays on the header's line in narrow columns, and the auction house's money no longer shines through at the bottom left." },
 	{ 1, "Set complete: the toast comes right after learning the last piece, also for gear with random suffixes (\"of the Boar\") and for looks learned through another item. Sets wrongly remembered as complete are corrected and no longer keep the toast away. After the update the collection is read once in the background." },
+	{ 1, "Sets: the list is there about a second after a login or reload. The collection is only read again after a game update." },
 	{ 1, "Sets: pieces with rarer names (Eyepatch, Pads, Woolies, Surcoat, Coronet and others) now belong to their set, so a set only counts as complete with them." },
 	{ 1, "Scan: the tooltip names what each list reads and how long it takes." },
 	{ 1, "Auction house tabs: long names are no longer cut (\"TransmogSwe...\")." },
@@ -41,4 +42,4 @@ ns.WhatsNew = {
 	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
 	{ 1, "Unique appearances show the same item each time." },
 }
-ns.WhatsNewSum = "39949fad"
+ns.WhatsNewSum = "b05bc9dd"

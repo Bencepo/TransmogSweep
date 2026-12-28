@@ -1627,8 +1627,8 @@ function Sets.Stem(name, slot)
 end
 
 -- An armour item for the sets: slot and armour type from the item itself (no loading needed).
--- true when it is new.
-function Sets.AddItem(itemID, source, visual)
+-- true when it is new. cached: from db.setLooks (Sets.Restore), a missing name is not asked for again.
+function Sets.AddItem(itemID, source, visual, cached)
 	if not itemID or Sets.coll[itemID] then return false end
 	local _, _, _, equip, _, classID, subID = GetItemInfoInstant(itemID)
 	local slot = Sets.SLOT[equip or ""]
@@ -1643,10 +1643,17 @@ function Sets.AddItem(itemID, source, visual)
 	end
 	Sets.coll[itemID] = { itemID = itemID, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
 	-- kept for Sets.Direct: the game names no look for the plain ID of many random suffix items
-	if source then db.setLooks[itemID] = source .. ":" .. (visual or 0) end
+	if source and not cached then db.setLooks[itemID] = source .. ":" .. (visual or 0) end
 	local ld = Sets.load
 	ld.total = ld.total + 1
-	if not Sets.info[itemID] then ld.queue[#ld.queue + 1] = itemID end
+	if cached then
+		-- no name in the whole read: taken when the client has it by now, never requested
+		if not Sets.info[itemID] and C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(itemID) then
+			Sets.ReadItem(itemID)
+		end
+	elseif not Sets.info[itemID] then
+		ld.queue[#ld.queue + 1] = itemID
+	end
 	Sets.groupDirty = true
 	return true
 end
@@ -1700,7 +1707,25 @@ function Sets.ReadCache()
 	end
 end
 
--- Starts reading the collection once per session (the cache from earlier sessions first).
+-- The game's version and build: the caches hold for one build (db.setsBuild).
+function Sets.Build()
+	local version, build = GetBuildInfo()
+	return tostring(version) .. "." .. tostring(build)
+end
+
+-- A chunk of the set list from the caches (db.setItems, db.setLooks), ld.visuals holding the item IDs.
+function Sets.Restore(first, last)
+	local ids = Sets.load.visuals
+	for i = first, last do
+		local source, visual = (db.setLooks[ids[i]] or ""):match("^(%d+):(%d+)$")
+		source, visual = tonumber(source), tonumber(visual)
+		if visual == 0 then visual = nil end
+		if source then Sets.AddItem(ids[i], source, visual, true) end
+	end
+end
+
+-- Builds the set list once per session: from the caches after a whole read on this game build
+-- (db.setsReadAt; what is collected is always asked live), else by reading the collection.
 -- A client without the collection calls gets sets from the scanned items only (Sets.partial).
 function Sets.Load()
 	local ld = Sets.load
@@ -1708,6 +1733,14 @@ function Sets.Load()
 	if ld.state then return end
 	Sets.ReadCache()
 	wipe(ld.visuals)
+	if db.setsReadAt and next(db.setLooks) then
+		for id in pairs(db.setLooks) do ld.visuals[#ld.visuals + 1] = id end
+		Sets.partial, ld.cached = false, true
+		ld.state, ld.at, ld.vi = "walk", GetTime(), 0
+		Sets.Kick()
+		return
+	end
+	ld.cached = false
 	if TC.GetCategoryAppearances then
 		for _, cat in ipairs(Sets.CATS) do
 			local ok, list = pcall(TC.GetCategoryAppearances, cat)
@@ -1732,8 +1765,12 @@ function Sets.Step()
 	-- retry waits, a few seconds in all
 	local hurry = next(Sets.fresh) ~= nil and not (db and db.setsReadAt)
 	if ld.state == "walk" then
-		local stop = min(ld.vi + (hurry and 400 or 50), #ld.visuals)
-		for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
+		local stop = min(ld.vi + (ld.cached and 1000 or hurry and 400 or 50), #ld.visuals)
+		if ld.cached then
+			Sets.Restore(ld.vi + 1, stop)
+		else
+			for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
+		end
 		ld.vi = stop
 		if stop >= #ld.visuals then ld.state = "items" end
 	elseif ld.qi < #ld.queue then
@@ -1754,10 +1791,13 @@ function Sets.Step()
 	if not busy then
 		ld.failed = #ld.retry
 		if ld.state ~= "none" then
+			if ld.state ~= "done" then
+				Sets.Trace(ld.cached and "list from the cache done" or "whole read done")
+				-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct),
+				-- and later sessions build the list from it (Sets.Load)
+				if not ld.cached then db.setsReadAt = time() end
+			end
 			ld.state = "done"
-			Sets.Trace("whole read done")
-			-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct)
-			db.setsReadAt = time()
 		end
 		-- the set list is complete now: sets already complete are marked, a learned piece toasts
 		Sets.Settle()
@@ -2090,7 +2130,7 @@ function Sets.Debug()
 		if it and Sets.info[id] then read = read + 1 end
 	end
 	local coll = ld.state == "none" and "no collection data (scan only)" or Sets.Loading() and "reading"
-		or ("%d looks"):format(#ld.visuals)
+		or ld.cached and ("from the cache, %d items"):format(#ld.visuals) or ("%d looks"):format(#ld.visuals)
 	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, "
 		.. "no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, "
 		.. "nothing on sale %d, search/max gold %d · scan %d items"):format(
@@ -5738,6 +5778,10 @@ function handlers.ADDON_LOADED(name)
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
 	-- itemID -> "source:look" for the sets of a learned look; without it (before 2.0.2) read once more
 	if type(db.setLooks) ~= "table" then db.setLooks, db.setsReadAt = {}, nil end
+	-- a new game build can bring items and looks: one whole read again
+	local build = Sets.Build()
+	if db.setsBuild and db.setsBuild ~= build then db.setLooks, db.setsReadAt = {}, nil end
+	db.setsBuild = build
 	db.setsDone = type(db.setsDone) == "table" and db.setsDone or {} -- set key -> time() it was complete
 	db.minimap = db.minimap or {}
 	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)

@@ -8,6 +8,7 @@
 - Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought).
 - List: the sort arrow stays on the header's line in narrow columns, and the auction house's money no longer shines through at the bottom left.
 - Set complete: the toast comes right after learning the last piece, also for gear with random suffixes ("of the Boar") and for looks learned through another item. Sets wrongly remembered as complete are corrected and no longer keep the toast away. After the update the collection is read once in the background.
+- Sets: the list is there about a second after a login or reload. The collection is only read again after a game update.
 - Sets: pieces with rarer names (Eyepatch, Pads, Woolies, Surcoat, Coronet and others) now belong to their set, so a set only counts as complete with them.
 - Scan: the tooltip names what each list reads and how long it takes.
 - Auction house tabs: long names are no longer cut ("TransmogSwe...").
