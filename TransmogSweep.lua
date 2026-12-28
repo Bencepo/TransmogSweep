@@ -3209,6 +3209,12 @@ do
 	end
 end
 
+-- lists that hang on UIParent open as large as the window they belong to (the resize grip)
+function ns.WinScale()
+	local own, scale = ui and ui:GetEffectiveScale(), UIParent:GetEffectiveScale()
+	return own and scale and scale > 0 and own / scale or 1
+end
+
 local tabButton
 local function SizeTab()
 	if not tabButton or not PanelTemplates_TabResize then return end
@@ -3275,6 +3281,7 @@ local function ShowPick(owner, list, current, onPick)
 	for i = #list + 1, #pick.rows do pick.rows[i]:Hide() end
 	pick:SetSize(max(owner:GetWidth(), 170), #list * 20 + 8)
 	pick:ClearAllPoints()
+	pick:SetScale(ns.WinScale())
 	pick:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
 	pick:Show()
 end
@@ -3519,7 +3526,8 @@ local function RowMenu(_, e)
 	rowMenu.title:SetText(e.name or "?")
 	for _, b in ipairs(rowMenu.buttons) do b:SetText(b.labels[e.kind == "recipe" and 2 or e.kind == "pet" and 3 or 1]) end
 	local x, y = GetCursorPosition()
-	local scale = UIParent:GetEffectiveScale()
+	rowMenu:SetScale(ns.WinScale())
+	local scale = rowMenu:GetEffectiveScale()
 	rowMenu:ClearAllPoints()
 	rowMenu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale - 10, y / scale + 10)
 	rowMenu:Show()
@@ -4512,7 +4520,7 @@ local function BuildUI()
 
 	-- bottom: info and the buy button
 	ui.buy = FlatButton(ui, 200, 26, true)
-	ui.buy:SetPoint("BOTTOMRIGHT", -10, 8)
+	ui.buy:SetPoint("BOTTOMRIGHT", -14, 8) -- clear of the resize grip
 	ui.buy:SetScript("OnClick", Action)
 	Tip(ui.buy, L["Buy"], L["Starts at the top of the list. Each click checks the next item's price or buys it; after a purchase the next item is checked by itself, so you just keep clicking."])
 	ui.info = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -4672,6 +4680,8 @@ local function BuildUI()
 		Redraw()
 	end)
 	if db.style ~= "blizzard" then ns.ModernLook() end
+	-- the grip at the bottom right: the auction house's size, shared with VendorFloor (BencepoUI 37)
+	if lib and lib.AHGrip then ui.grip = lib:AHGrip(ui, C.accent, L["Drag to resize, double-click to reset"]) end
 end
 
 local function CreateTab()
@@ -5824,6 +5834,7 @@ function handlers.ADDON_LOADED(name)
 	-- the whole auction house moves by its header; one spot shared with other Bencepo addons
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
 	if UI and UI.AHMovable then pcall(UI.AHMovable, UI, db, "ahPos") end
+	if UI and UI.AHScaleShare then pcall(UI.AHScaleShare, UI, db, "winScale") end -- and one size
 	local ok, err = pcall(RegisterSettings)
 	if not ok then Print(err) end
 	ok, err = pcall(Known.Hook)
