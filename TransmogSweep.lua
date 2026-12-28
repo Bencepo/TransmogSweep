@@ -1638,6 +1638,8 @@ function Sets.AddItem(itemID, source, visual)
 		return false
 	end
 	Sets.coll[itemID] = { itemID = itemID, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
+	-- kept for Sets.Direct: the game names no look for the plain ID of many random suffix items
+	if source then db.setLooks[itemID] = source .. ":" .. (visual or 0) end
 	local ld = Sets.load
 	ld.total = ld.total + 1
 	if not Sets.info[itemID] then ld.queue[#ld.queue + 1] = itemID end
@@ -4753,11 +4755,15 @@ function Sets.LearnedPiece(set)
 	return nil
 end
 
--- One set: newly complete is marked; with a look learned this session it also toasts.
+-- One set: newly complete is marked; with a look learned this session it also toasts. A mark on a
+-- set that lacks a piece is wrong (it would keep the toast away for good) and goes.
 function Sets.CheckOne(set)
 	local key = tostring(set.setID)
-	if db.setsDone[key] then return end
 	local ok, n = Sets.Complete(set)
+	if db.setsDone[key] then
+		if not ok and Sets.Pieces(set.setID) then db.setsDone[key] = nil end
+		return
+	end
 	if not ok then return end
 	db.setsDone[key] = time()
 	local item = Sets.LearnedPiece(set)
@@ -4909,8 +4915,14 @@ function Sets.Entry(id)
 	if classID ~= 4 or not slot then return nil end
 	local sub = slot == "back" and "back" or (subID and subID >= 1 and subID <= 4 and subID) or nil
 	if not sub then return nil end
-	local ok, visual, source = pcall(TC.GetItemInfo, id)
-	if not ok or not source then return nil end
+	local source, visual = (db.setLooks[id] or ""):match("^(%d+):(%d+)$")
+	source, visual = tonumber(source), tonumber(visual)
+	if visual == 0 then visual = nil end
+	if not source then
+		local ok, v, src = pcall(TC.GetItemInfo, id)
+		if not ok or not src then return nil end
+		source, visual = src, v
+	end
 	return { itemID = id, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
 end
 
@@ -4951,13 +4963,35 @@ end
 
 -- The fast path for the toast (Dec 2026: it came minutes late while the whole collection was read):
 -- the item set or name sets of the learned item, from the item names of an earlier whole read
--- (db.setItems; db.setsReadAt marks that one finished). Without such a read the list decides.
+-- (db.setItems, db.setLooks; db.setsReadAt marks that one finished). Without such a read the list
+-- decides. The other items with the same look are judged as well: a look bought through any item
+-- can complete the set another item belongs to.
 -- false: the item's name is not loaded yet (asked again).
 function Sets.Direct(source)
 	Sets.ReadCache()
 	local okI, si = pcall(TC.GetSourceInfo, source)
-	local itemID = okI and type(si) == "table" and si.itemID
-	local me = itemID and Sets.Entry(itemID)
+	if not okI or type(si) ~= "table" or not si.itemID then
+		Sets.Trace("Direct %s: no source info", tostring(source))
+		return true
+	end
+	local visual = si.visualID or Sets.fresh[source] or nil
+	-- the learned item may be missing from the cache: its look comes from the event
+	if not db.setLooks[si.itemID] then db.setLooks[si.itemID] = source .. ":" .. (visual or 0) end
+	local seen = {}
+	local done = Sets.DirectItem(source, si.itemID, seen)
+	local okA, list = false, nil
+	if visual and TC.GetAllAppearanceSources then okA, list = pcall(TC.GetAllAppearanceSources, visual) end
+	for _, other in ipairs(okA and type(list) == "table" and list or Sets.none) do
+		local okO, oi = pcall(TC.GetSourceInfo, other)
+		local id = other ~= source and okO and type(oi) == "table" and oi.itemID
+		if id and id ~= si.itemID and Sets.info[id] then Sets.DirectItem(other, id, seen) end
+	end
+	return done
+end
+
+-- The sets of one item for Sets.Direct; seen: the sets already judged in this call.
+function Sets.DirectItem(source, itemID, seen)
+	local me = Sets.Entry(itemID)
 	if not me then
 		Sets.Trace("Direct %s: no armour piece for the sets", tostring(source))
 		return true
@@ -4972,6 +5006,7 @@ function Sets.Direct(source)
 	end
 	if info[1] > 0 then
 		local sid, g = info[1], {}
+		if seen["i" .. sid] then return true end
 		-- the cache must hold every piece of the set: from a whole read, or each name the item's
 		-- tooltip lists for the set; otherwise the list decides (no complete from a partial cache)
 		local covered = db.setsReadAt and true or Sets.Covered(itemID, sid)
@@ -4983,6 +5018,7 @@ function Sets.Direct(source)
 			Sets.Trace("Direct %s: item set %d not fully cached, the list decides", tostring(source), sid)
 			return true
 		end
+		seen["i" .. sid] = true
 		for id, v in pairs(Sets.info) do
 			local e = v[1] == sid and Sets.Entry(id)
 			if e then g[#g + 1] = Sets.Piece(e) end
@@ -5004,6 +5040,8 @@ function Sets.Direct(source)
 		Sets.Trace("Direct %s: name set '%s' waits for the first whole read", tostring(source), key)
 		return true
 	end
+	if seen["n" .. key .. "|" .. me.sub] then return true end
+	seen["n" .. key .. "|" .. me.sub] = true
 	-- the cached items without a set ID whose name holds the stem (as Sets.Group groups them)
 	local bySub, cloaks = {}, {}
 	for id, v in pairs(Sets.info) do
@@ -5023,7 +5061,9 @@ function Sets.Direct(source)
 		end
 	end
 	for sub, g in pairs(bySub) do
-		if g.n >= Sets.MIN_SLOTS and (me.slot == "back" or sub == me.sub) then
+		if g.n < Sets.MIN_SLOTS then
+			Sets.Trace("Direct %s: '%s|%s' has only %d slots", tostring(source), key, tostring(sub), g.n)
+		elseif me.slot == "back" or sub == me.sub then
 			local all = {}
 			for _, e in ipairs(g) do all[#all + 1] = Sets.Piece(e) end
 			for _, e in ipairs(cloaks) do all[#all + 1] = Sets.Piece(e) end
@@ -5634,6 +5674,8 @@ function handlers.ADDON_LOADED(name)
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
+	-- itemID -> "source:look" for the sets of a learned look; without it (before 2.0.2) read once more
+	if type(db.setLooks) ~= "table" then db.setLooks, db.setsReadAt = {}, nil end
 	db.setsDone = type(db.setsDone) == "table" and db.setsDone or {} -- set key -> time() it was complete
 	db.minimap = db.minimap or {}
 	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)
@@ -5744,9 +5786,11 @@ function handlers.PLAYER_LOGIN()
 	-- no whole read of the collection yet on this account: one in the background (normal pace), so
 	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
 	if db and db.setToast and not db.setsReadAt then
-		C_Timer.After(20, function()
-			if not Sets.load.state and not InCombatLockdown() then Sets.Load() end
-		end)
+		local function Read()
+			if Sets.load.state then return end
+			if InCombatLockdown() then C_Timer.After(20, Read) else Sets.Load() end
+		end
+		C_Timer.After(20, Read)
 	end
 end
 function handlers.PLAYER_LEVEL_UP() Known.Reset() end
