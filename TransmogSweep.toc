@@ -22,4 +22,5 @@ Libs\BencepoUI\BencepoUI.lua
 Locales.lua
 Locales.deDE.lua
 WhatsNew.lua
+AltRecipes.lua
 TransmogSweep.lua

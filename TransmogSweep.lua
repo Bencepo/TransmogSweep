@@ -525,6 +525,8 @@ do
 			end
 		end
 		profCache = mine
+		-- remembered for the other characters (AltRecipes.lua)
+		if db then pcall(ns.Alts.Snapshot, db, CharKey(), mine) end
 		return mine
 	end
 end
@@ -570,6 +572,12 @@ local function ParseRecipeLine(rawText, red, lineIdx, st)
 	elseif lineIdx > 1 and not text:find(LEVEL_PATTERN) then
 		local _, skill = text:match(SKILL_PATTERN)
 		if not skill and text:find(SKILL_PREFIX, 1, true) == 1 then skill = text:match("%((%d+)%)$") end
+		if not skill and not text:find("[,(]") then
+			-- specialisation or reputation: kept for other characters, whatever its colour here
+			for j = 1, #REQ_PATTERNS do
+				if text:find(REQ_PATTERNS[j]) then st.req = text end
+			end
+		end
 		if skill then
 			st.skill = tonumber(skill)
 			return red, nil -- the last one wins: the recipe's own
@@ -600,6 +608,7 @@ do
 		st = nil
 		if r == "loading" or not out then return nil end
 		out.canLearn = not skillRed and not otherRed
+		if db then pcall(ns.Alts.Checked, db, CharKey(), itemID, out.known) end
 		return out
 	end
 end
@@ -5882,6 +5891,11 @@ end
 function handlers.PLAYER_LOGIN()
 	if db then pcall(Known.Baganator) end
 	ns.VF.Hook()
+	-- this character for the others; a little later, when the skill lines are there
+	C_Timer.After(5, function()
+		ns.Alts.settled = true
+		coalesce.ProfSig()
+	end)
 	-- no whole read of the collection yet on this account: one in the background (normal pace), so
 	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
 	if db and db.setToast and not db.setsReadAt then
@@ -5892,7 +5906,10 @@ function handlers.PLAYER_LOGIN()
 		C_Timer.After(20, Read)
 	end
 end
-function handlers.PLAYER_LEVEL_UP() Known.Reset() end
+function handlers.PLAYER_LEVEL_UP(level)
+	Known.Reset()
+	if db then pcall(ns.Alts.Snapshot, db, CharKey(), nil, level) end
+end
 
 function handlers.AUCTION_HOUSE_SHOW()
 	ahOpen = true
