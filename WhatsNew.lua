@@ -2,6 +2,7 @@
 -- The "What's new" window of BencepoUI shows these lines once after an update.
 local _, ns = ...
 ns.WhatsNew = {
+	{ 1, "German translation: on a German client the addon speaks German." },
 	{ 1, "The window can be resized: drag the grip at its bottom right (70 % to 160 %), double-click resets. The size is kept, and with VendorFloor installed both share one size." },
 	{ 1, "Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value." },
 	{ 1, "Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons." },
@@ -42,4 +43,4 @@ ns.WhatsNew = {
 	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
 	{ 1, "Unique appearances show the same item each time." },
 }
-ns.WhatsNewSum = "b05bc9dd"
+ns.WhatsNewSum = "3e8ae104"

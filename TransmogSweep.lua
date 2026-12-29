@@ -9,7 +9,7 @@
 -- Every purchase needs a click of its own.
 
 local ADDON, ns = ...
-local L = setmetatable({}, { __index = function(_, key) return key end })
+local L = ns.L
 
 local AH = C_AuctionHouse
 local TC = C_TransmogCollection
@@ -1549,21 +1549,15 @@ Sets.SLOT = { INVTYPE_HEAD = "head", INVTYPE_SHOULDER = "shoulder", INVTYPE_CLOA
 Sets.ORDER = { head = 1, shoulder = 2, back = 3, chest = 4, wrist = 5, hands = 6, waist = 7, legs = 8, feet = 9 }
 Sets.TYPE = { "cloth", "leather", "mail", "plate" } -- armour subclass 1-4
 Sets.WORDS = {
-	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,"
-		.. "headband,headpiece,headdress,headguard,hat,eyepatch,skullcap,bandana,barbute,"
-		.. "coronet,cover,headwrap,headgear,turban,halo,wreath",
+	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,headband,headpiece,headdress,headguard,hat,eyepatch,skullcap,bandana,barbute,coronet,cover,headwrap,headgear,turban,halo,wreath",
 	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion,pads",
 	back = "cloak,cape,drape,drapes,cover,shroud,mantle",
-	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,"
-		.. "raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine,"
-		.. "wraps,wrap,surcoat,chain,blouse,gown,dress,rags",
+	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine,wraps,wrap,surcoat,chain,blouse,gown,dress,rags",
 	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards,armsplints,bands",
 	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands,gauntlet,handgrips,wraps",
 	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band,strap",
-	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps,"
-		.. "woolies,woollies,sarong,loincloth,pantaloons",
-	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots,"
-		.. "ankleguards,anklewraps,moccasins,hooves,wraps",
+	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps,woolies,woollies,sarong,loincloth,pantaloons",
+	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots,ankleguards,anklewraps,moccasins,hooves,wraps",
 }
 Sets.MATERIAL = { cloth = true, silk = true, leather = true, mail = true, chain = true, scale = true, plate = true }
 Sets.GENERIC = { heavy = true, light = true, fine = true, sturdy = true, rough = true, simple = true, thick = true,
@@ -2131,9 +2125,7 @@ function Sets.Debug()
 	end
 	local coll = ld.state == "none" and "no collection data (scan only)" or Sets.Loading() and "reading"
 		or ld.cached and ("from the cache, %d items"):format(#ld.visuals) or ("%d looks"):format(#ld.visuals)
-	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, "
-		.. "no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, "
-		.. "nothing on sale %d, search/max gold %d · scan %d items"):format(
+	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, nothing on sale %d, search/max gold %d · scan %d items"):format(
 		st.api and tostring(st.api) or "n/a", st.apiPieces, st.apiUsed and "used" or "not used", coll, ld.total, read,
 		Sets.withSet, ld.failed, #Sets.itemSets, #Sets.nameSets, Sets.count,
 		st.class, st.complete, st.noAH, st.filter, n))
@@ -5659,7 +5651,7 @@ do
 			end,
 			OnTooltipShow = function(tt)
 				tt:AddLine(ADDON)
-				tt:AddLine("|cffffffffLeft-click:|r settings", 0.8, 0.8, 0.8)
+				tt:AddLine(L["|cffffffffLeft-click:|r settings"], 0.8, 0.8, 0.8)
 			end,
 		})
 		db.minimap.hide = not db.showMinimap

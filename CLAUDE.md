@@ -28,7 +28,7 @@ TransmogSweep: auction house tab for WoW Forever (modern C_AuctionHouse and C_Tr
 
 ## Rules
 
-- English only: UI texts and descriptions, no translations, no `Notes-xxXX` in the .toc. Buttons in the UI instead of chat commands. Settings in the BencepoUI window, not in Blizzard's options.
+- English is the source language: every visible text goes through `L["..."]` (Locales.lua), German in `Locales.deDE.lua`; after changing texts run `python3 tools/locales.py`. Item-name words (`Sets.WORDS`, colours), debug output and the changelog stay English. Buttons in the UI instead of chat commands. Settings in the BencepoUI window, not in Blizzard's options.
 - Every purchase needs a click (hardware event); never buy automatically.
 - Lua allows at most 200 locals in the main chunk and `TransmogSweep.lua` is close to it (about 186, Dec 2026); the game then refuses the whole file. Put new top-level helpers into a table (like `Pet`) instead of new `local`s.
 - CI runs luacheck and LuaLS with the WoW API annotations; LuaLS must report zero diagnostics or the release stops. New Blizzard globals go into `.luarc.json`.
