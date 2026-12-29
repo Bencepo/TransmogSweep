@@ -23,4 +23,5 @@ Locales.lua
 Locales.deDE.lua
 WhatsNew.lua
 AltRecipes.lua
+AltView.lua
 TransmogSweep.lua

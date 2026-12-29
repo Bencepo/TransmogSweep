@@ -2,6 +2,9 @@
 -- The "What's new" window of BencepoUI shows these lines once after an update.
 local _, ns = ...
 ns.WhatsNew = {
+	{ 1, "Recipes for your other characters: switch the Recipes list from \"this character\" to \"all my characters\" (same realm and faction). Dots in class colours show who can learn a recipe now or later, the tooltip has the details, and Start buying works as before." },
+	{ 1, "Settings > Characters: the characters TransmogSweep knows, their professions, and a button to forget one." },
+	{ 1, "Other languages than English: the colour filter and sets by name are off (they read English item names); the game's item sets work as before." },
 	{ 1, "German translation: on a German client the addon speaks German." },
 	{ 1, "The window can be resized: drag the grip at its bottom right (70 % to 160 %), double-click resets. The size is kept, and with VendorFloor installed both share one size." },
 	{ 1, "Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value." },
@@ -43,4 +46,4 @@ ns.WhatsNew = {
 	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
 	{ 1, "Unique appearances show the same item each time." },
 }
-ns.WhatsNewSum = "3e8ae104"
+ns.WhatsNewSum = "b0319699"

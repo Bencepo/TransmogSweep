@@ -53,6 +53,7 @@ local defaults = {
 	petKind = "all",     -- collectibles list: "all", "pet", "mount" or "toy"
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
+	recipeAlts = false,  -- recipes: for all my characters (AltView.lua), off: this character
 	showVendor = false,  -- vendor price column (off: of little use for most players)
 	showDE = true,       -- appearances: the disenchant value (needs VendorFloor's API)
 	gallery = true,      -- the list as a gallery of large icons (off: rows with columns)
@@ -1169,7 +1170,11 @@ do
 			if e.kind == "recipe" then return e.rs and e.rs.skill or 0 end
 			return e.subName or ""
 		end,
-		level = function(e) return e.req or 0 end,
+		-- recipes for all characters show "For" here instead of the level
+		level = function(e)
+			if e.kind == "recipe" and ns.AltView.On() then return ns.AltView.SortValue(e) end
+			return e.req or 0
+		end,
 		count = function(e) return e.n or 0 end,
 		price = function(e) return e.price or 0 end,
 		vendor = function(e) return VendorOf(e) - (e.price or 0) end, -- profit when sold to a vendor
@@ -1327,10 +1332,8 @@ function asyncVerify.Tick()
 				answered = rs and true or false
 				if rs then
 					e.rs = rs
-					if rs.known and knownCache then
-						knownCache[e.id] = true
-						items[e.source] = nil
-					end
+					-- kept in items: another character may still need it (the view leaves it out)
+					if rs.known and knownCache then knownCache[e.id] = true end
 				end
 			end
 		elseif e.tip == nil and not db.tipFallback then
@@ -1394,25 +1397,33 @@ local function BuildRecipeView(queue)
 	local maxPrice = (db.maxGold or 0) * 10000
 	local knownCache = RecipeKnownCache()
 	local failed = asyncVerify.failed
+	-- all my characters: listed while at least one of them still needs it
+	local alts = ns.AltView.On()
+	local subs = alts and ns.AltView.Subs() or mine
+	-- a profession that left the list (a character forgotten): all, as the button then says
+	local only = subs[db.recipeProf] and db.recipeProf or "all"
 	for _, e in pairs(items) do
 		local prof = mine[e.sub]
-		if prof and not e.pending
-			and (db.recipeProf == "all" or db.recipeProf == e.sub)
+		ns.AltView.of[e] = nil
+		if subs[e.sub] and not e.pending
+			and (only == "all" or only == e.sub)
 			and (maxPrice <= 0 or e.price <= maxPrice)
 			and not db.hidden[HideKey(e)]
-			and not knownCache[e.id]
+			and (alts or not knownCache[e.id])
 			and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true))
-			and not Bought(e) then
-			e.profName = prof.name
+			and (alts or not Bought(e)) then
+			e.profName = prof and prof.name or ns.AltView.ProfName(e.sub)
 			local rs = e.rs
 			if rs == nil then
 				if queue and (failed[e.id] or 0) < 3 then queue[#queue + 1] = e end
 			else
 				-- the tooltip's red colour, and the skill compared with your own rank
-				e.learnable = rs.canLearn and not (rs.skill and (prof.rank or 0) < rs.skill) or false
-				if rs.known then
-					knownCache[e.id] = true
-				elseif e.learnable or not db.learnableOnly then
+				e.learnable = prof ~= nil and rs.canLearn and not (rs.skill and (prof.rank or 0) < rs.skill) or false
+				if rs.known then knownCache[e.id] = true end
+				if alts then
+					local who = ns.AltView.Who(e)
+					if who.lacking[1] and (who.now[1] or not db.learnableOnly) then view[#view + 1] = e end
+				elseif not rs.known and (e.learnable or not db.learnableOnly) then
 					view[#view + 1] = e
 				end
 			end
@@ -2308,7 +2319,7 @@ do
 		local classes = MOG_CLASSES
 		if scan.mode == "recipe" then
 			classes = {}
-			for sub in pairs(MyProfessions()) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
+			for sub in pairs(scan.subs) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
 		elseif scan.mode == "pet" then
 			classes = {}
 			for sub in pairs(Pet.SUBS) do classes[#classes + 1] = { classID = Pet.MISC_CLASS, subClassID = sub } end
@@ -2362,7 +2373,7 @@ local function RecordPerItem(result)
 		petKind = Pet.KindOf(key.itemID, classID, subID)
 		if petKind == false then return false end -- tooltip still loading
 		if not petKind then return true end
-	elseif classID ~= RECIPE_CLASS or not MyProfessions()[subID] then
+	elseif classID ~= RECIPE_CLASS or not scan.subs[subID] then
 		return true
 	end
 	-- a result of VendorFloor's scan carries its link: no auction house item data needed
@@ -2455,7 +2466,8 @@ end
 local function SaveScan()
 	local src = store[mode].src
 	if mode == "recipe" then
-		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey(), src = src }
+		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey(), src = src,
+			subs = store.recipe.subs }
 	elseif mode == "pet" then
 		db.lastPet = { v = 1, at = dataAt, listed = listed, items = items, src = src }
 	else
@@ -2475,6 +2487,7 @@ local function FinishScan(failed)
 	end
 	items, listed, dataAt = scan.items, scan.listed, scan.at or time()
 	store[mode].src = scan.at and "vf" or "own"
+	store[mode].subs = scan.subs -- recipes: the professions this list was read for
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.verify = nil, nil, nil, nil, nil
 	SaveScan()
 	if buy.state then
@@ -2494,10 +2507,13 @@ end
 
 local function StartScan()
 	if not ahOpen or scan.active or buy.state == "buying" then return end
+	local subs
 	if mode == "recipe" then
 		profCache = nil
-		if not next(MyProfessions()) then
-			SetStatus(L["This character has no profession with recipes."])
+		subs = ns.AltView.Subs() -- this character's professions, or those of all characters listed
+		if not next(subs) then
+			SetStatus(ns.AltView.On() and L["None of your characters has a profession with recipes."]
+				or L["This character has no profession with recipes."])
 			return
 		end
 	end
@@ -2505,7 +2521,7 @@ local function StartScan()
 	wipe(asyncVerify.failed)
 	wipe(buy)
 	wipe(scan)
-	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
+	scan.active, scan.phase, scan.t, scan.mode, scan.subs = true, "send", GetTime(), mode, subs
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
 	-- VendorFloor's full scan of this session is the base when there is one; the own browse
 	-- search is the fallback. A click on Scan when the list already shows that scan searches anew.
@@ -2623,6 +2639,7 @@ local function ScanTick(now)
 			end
 		end
 		items, listed, dataAt = scan.items, scan.listed, scan.at or time()
+		store[scan.mode].subs = scan.subs
 		scan.shownAt = now
 		dirty = true
 		if ui and ui:IsShown() and UpdateBuyButton then UpdateBuyButton() end
@@ -2659,13 +2676,11 @@ local function ScanTick(now)
 				if e.ps then scan.items[k] = nil end
 			end
 		elseif recipes then
-			-- the recipes found known join the character's cache; known ones leave the list
+			-- the recipes found known join the character's cache; the view leaves them out (they stay
+			-- in the items: another character may still need them)
 			local knownCache = RecipeKnownCache()
 			for _, e in ipairs(list) do
 				if e.rs and e.rs.known then knownCache[e.id] = true end
-			end
-			for k, e in pairs(scan.items) do
-				if knownCache[e.id] then scan.items[k] = nil end
 			end
 		else
 			-- no tooltip says "not collected" at all: the client shows no transmog lines
@@ -2813,7 +2828,7 @@ end
 
 -- Does VendorFloor's scan belong to list m? The same item classes our own browse search asks for.
 function ns.VF.Wanted(m, classID, subID, profs)
-	if m == "recipe" then return classID == RECIPE_CLASS and profs[subID] ~= nil end
+	if m == "recipe" then return classID == RECIPE_CLASS and profs[subID] and true or false end
 	if m == "pet" then
 		return classID == ns.VF.BATTLE_PET
 			or (classID == Pet.MISC_CLASS and (Pet.SUBS[subID] ~= nil or Pet.TOY_SUBS[subID] ~= nil))
@@ -2827,7 +2842,7 @@ function ns.VF.Results(m)
 	local info, api = ns.VF.Info()
 	if not info or not api then return nil end
 	local out = {}
-	local profs = m == "recipe" and MyProfessions() or nil
+	local profs = m == "recipe" and ns.AltView.Subs() or nil
 	local ok = pcall(api.IterateScan, function(e)
 		if type(e) ~= "table" or type(e.itemID) ~= "number" or type(e.minBuyout) ~= "number" or e.minBuyout <= 0 then return end
 		local classID, subID = e.classID, e.subClassID
@@ -3096,7 +3111,20 @@ local function Purchased(auctionID)
 	local e = buy.e
 	db.bought[BoughtKey(e)] = time()
 	if e.visual then db.bought["v" .. e.visual] = time() end
-	if e.kind == "recipe" then
+	-- bought for the other characters who need it: hidden for them too, so it does not come back
+	local mail
+	local who = e.kind == "recipe" and ns.AltView.On() and ns.AltView.of[e]
+	if who then
+		local names, mine = {}, false
+		for _, c in ipairs(who.lacking) do
+			db.bought[e.source .. "@" .. c.key] = time()
+			if c.current then mine = true else names[#names + 1] = c.name end
+		end
+		if not mine and names[1] then mail = tconcat(names, " / ") end
+	end
+	if mail then
+		Print(L["Bought %s for %s. Mail it to %s."]:format(buy.link, Money(buy.price), mail))
+	elseif e.kind == "recipe" then
 		Print(L["Bought %s for %s. Use it to learn the recipe."]:format(buy.link, Money(buy.price)))
 	elseif e.kind == "pet" then
 		Print(L["Bought %s for %s. Use it to add it to your collection."]:format(buy.link, Money(buy.price)))
@@ -3356,17 +3384,16 @@ end
 
 local function ProfList()
 	local list = { { "all", L["All my professions"] } }
-	local mine = MyProfessions()
+	local subs = ns.AltView.Subs()
 	for sub = 1, 11 do
-		if mine[sub] then list[#list + 1] = { sub, mine[sub].name } end
+		if subs[sub] then list[#list + 1] = { sub, ns.AltView.ProfName(sub) } end
 	end
 	return list
 end
 
 local function ProfName(key)
-	if key == "all" then return L["All my professions"] end
-	local p = MyProfessions()[key]
-	return (p and p.name) or L["All my professions"]
+	if key == "all" or not ns.AltView.Subs()[key] then return L["All my professions"] end
+	return ns.AltView.ProfName(key)
 end
 
 local function ShowSlotMenu(owner)
@@ -3402,10 +3429,30 @@ local function SetMode(m)
 	SyncTicker()
 	selected = nil
 	profCache = nil
-	if m == "recipe" and db.recipeProf ~= "all" and not MyProfessions()[db.recipeProf] then db.recipeProf = "all" end
+	if m == "recipe" and db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
 	SetStatus("")
 	Changed()
 	ns.VF.Check()
+end
+
+-- Recipes: "this character" or "all my characters". A list that lacks a profession now wanted takes
+-- VendorFloor's scan when there is one (no queries), else the info line asks for a new scan.
+function ns.SetRecipeAlts(alts)
+	if scan.active or buy.state == "buying" or (db.recipeAlts == true) == alts then return end
+	db.recipeAlts = alts
+	asyncVerify.Cancel()
+	wipe(buy)
+	SyncTicker()
+	selected = nil
+	if db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
+	SetStatus("")
+	Changed()
+	local info = mode == "recipe" and dataAt and ns.AltView.NotScanned(store.recipe.subs) and ns.VF.Info()
+	-- never prices older than the list's own
+	if info and (store.recipe.src == "vf" or dataAt <= info.time) then
+		ns.VF.due = true
+		ns.VF.Rebuild()
+	end
 end
 
 local function HideAppearance(e)
@@ -3663,6 +3710,7 @@ local HEADS = {
 	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
 	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
 	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
+	alts = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["For"], type = L["Skill"], slot = L["Profession"] },
 	set = { name = L["Set"], price = L["To complete"], vendor = "", de = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
 }
 
@@ -3750,12 +3798,13 @@ local function RedrawRows()
 			elseif e.kind == "recipe" then
 				row.slot:SetText(e.profName or "")
 				local skill = e.rs and e.rs.skill
-				row.type:SetText(skill and (e.learnable and tostring(skill) or ("|cffff4040" .. skill .. "|r")) or "")
+				-- all my characters: the dots say who can learn it, the skill stays plain
+				row.type:SetText(skill and ((e.learnable or ui.altsOn) and tostring(skill) or ("|cffff4040" .. skill .. "|r")) or "")
 			else
 				row.slot:SetText(_G[e.inv] or "")
 				row.type:SetText(e.subName or "")
 			end
-			row.level:SetText((e.req or 0) > 1 and e.req or "")
+			row.level:SetText(not ui.altsOn and (e.req or 0) > 1 and e.req or "")
 			local count = tostring(e.n or 1)
 			if e.alts and e.alts > 0 then count = count .. " |cffa38fb8+" .. e.alts .. "|r" end
 			row.count:SetText(count)
@@ -3773,6 +3822,7 @@ local function RedrawRows()
 		else
 			row:Hide()
 		end
+		ns.AltView.DrawCell(row, e and ui.altsOn and not Sets.on and ns.AltView.of[e] or nil, ui.forRight)
 		-- narrow columns (vendor and disenchant both on): a smaller font, never cut. Every row, the
 		-- Sets view too: a row reused from there must get its own size back.
 		if e then
@@ -3787,7 +3837,7 @@ local function RedrawChrome()
 	local sDesc = s and s.desc
 	if Sets.on then sKey, sDesc = Sets.SortKey() end
 	if sKey == "de" and not ui.deOn then sKey, sDesc = "price", false end
-	local heads = HEADS[Sets.on and "set" or mode]
+	local heads = HEADS[Sets.on and "set" or ui.altsOn and "alts" or mode]
 	for key, h in pairs(ui.headers) do
 		h.text = heads[key] or h.text
 		h.label:SetTextColor(unpack(key == sKey and C.accent or C.gold))
@@ -3801,7 +3851,8 @@ local function RedrawChrome()
 	local recipes = mode == "recipe"
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
-		ui.info:SetText(store[mode].noScan)
+		ui.info:SetText(ui.altsOn and L["No scan yet. Click Scan: it reads the recipes of your characters' professions only and takes a few seconds."]
+			or store[mode].noScan)
 	elseif dataAt and Sets.on then
 		-- one line (the status line above it is the scan's): the long note on missing collection
 		-- data is in the Sets button's tooltip
@@ -3811,7 +3862,9 @@ local function RedrawChrome()
 				or Sets.partial and (" · |cffff8040" .. L["no collection data"] .. "|r")
 				or ""))
 	elseif dataAt then
-		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText())
+		local missing = recipes and ns.AltView.NotScanned(store.recipe.subs)
+		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText()
+			.. (missing and (" · |cffff8040" .. L["Scan again for %s"]:format(missing) .. "|r") or ""))
 	else
 		ui.info:SetText("")
 	end
@@ -3841,9 +3894,11 @@ local function RedrawChrome()
 	local mog = mode == "mog" and not sets
 	ui.unique:SetShown(mog)
 	ui.class:SetShown(mog)
-	ui.color:SetShown(mog)
+	ui.color:SetShown(mog and ns.english)
 	ui.slot:SetShown(not sets)
 	ui.learnable:SetShown(recipes)
+	ui.altSwitch:SetShown(recipes)
+	ui.altSwitch:Sync(db.recipeAlts, not scan.active and buy.state ~= "buying")
 	ui.setAll:Sync()
 	ui.setNoAH:Sync()
 	ui.setAll:SetShown(sets)
@@ -3875,8 +3930,10 @@ Redraw = function()
 	if not ui or not ui:IsShown() then return end
 	-- the disenchant column comes and goes with the list, the setting and VendorFloor
 	local de = ns.VF.DEOn()
-	if ui.deOn ~= de then
-		ui.deOn = de
+	-- and the "For" column with recipes for all characters
+	local alts = mode == "recipe" and ns.AltView.On()
+	if ui.deOn ~= de or ui.altsOn ~= alts then
+		ui.deOn, ui.altsOn = de, alts
 		if ui.tiles then ns.LayoutGallery() end
 	end
 	if dirty and not buy.state then BuildView() end
@@ -4003,12 +4060,19 @@ local COLUMNS = {
 local function ApplyColumns()
 	if not ui or not ui.rows then return end
 	local vendor, de = db.showVendor and true or false, ns.VF.DEOn()
+	local alts = mode == "recipe" and ns.AltView.On()
 	if not vendor and db.sort and db.sort.key == "vendor" then db.sort = nil end
 	local x = -22
 	for _, c in ipairs(COLUMNS) do
 		local key = c[1]
 		local w = (vendor and de and c[6]) or ((vendor or de) and c[3]) or c[4]
 		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
+		-- recipes for all characters: narrower columns, "For" (centred) in the level column's place
+		if alts and w > 0 then
+			w = key == "level" and 112 or key == "type" and 72 or key == "slot" and 96 or key == "price" and 100
+				or key == "count" and 56 or w
+		end
+		if key == "level" then ui.forRight = x + 18 end
 		local shown = w > 0
 		local h = ui.headers[key]
 		h:SetShown(shown and not ns.Tiles()) -- the gallery has no column headers
@@ -4016,6 +4080,10 @@ local function ApplyColumns()
 			h:ClearAllPoints()
 			h:SetWidth(w)
 			h:SetPoint("TOPRIGHT", x, -4)
+			if key == "level" then
+				h.label:ClearAllPoints()
+				h.label:SetPoint(alts and "CENTER" or "RIGHT")
+			end
 		end
 		for _, row in ipairs(ui.rows) do
 			local fs = row[key]
@@ -4200,9 +4268,14 @@ function ns.ModernLook()
 	local r3 = row(76)
 	ui.unique:ClearAllPoints()
 	ui.unique:SetPoint("LEFT", r3, "LEFT", 0, 0)
+	r3:SetWidth(ui.unique:GetWidth() + 8 + ui.class:GetWidth() + (ns.english and 8 + ui.color:GetWidth() or 0))
+	-- recipes: "Learnable now" and the character switch, centred as a row of their own
+	local r3r = row(76)
+	r3r:SetWidth(ui.learnable:GetWidth() + 16 + ui.altSwitch:GetWidth())
 	ui.learnable:ClearAllPoints()
-	ui.learnable:SetPoint("LEFT", r3, "LEFT", 0, 0)
-	r3:SetWidth(ui.unique:GetWidth() + 8 + ui.class:GetWidth() + 8 + ui.color:GetWidth())
+	ui.learnable:SetPoint("LEFT", r3r, "LEFT", 0, 0)
+	ui.altSwitch:ClearAllPoints()
+	ui.altSwitch:SetPoint("LEFT", ui.learnable, "RIGHT", 16, 0)
 	ui.list:ClearAllPoints()
 	ui.list:SetPoint("TOPLEFT", 8, -HEAD - 108)
 	ui.list:SetPoint("BOTTOMRIGHT", -8, BOTTOM)
@@ -4370,8 +4443,11 @@ local function BuildUI()
 	ui.unique:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
 	ui.learnable = FlatToggle(ui, L["Learnable now"], 150, function() return db.learnableOnly end,
 		function(v) db.learnableOnly = v end,
-		L["Only recipes your character can learn right now: skill, level and other requirements met. Off: also recipes for later, their required skill shown in red."])
+		L["Only recipes your character can learn right now: skill, level and other requirements met. Off: also recipes for later, their required skill shown in red."]
+			.. "\n\n" .. L["With all my characters: only recipes one of them can learn right now."])
 	ui.learnable:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
+	ui.altSwitch = ns.AltView.Switch(ui, ns.SetRecipeAlts)
+	ui.altSwitch:SetPoint("LEFT", ui.learnable, "RIGHT", 8, 0)
 	ui.class = FlatToggle(ui, L["Usable by my class"], 140, function() return db.classOnly end,
 		function(v) db.classOnly = v end,
 		L["Only armor types and weapons your class can wear. Warriors, paladins, hunters and shamans keep both armor types of their level range. Off: everything, e.g. to collect for your alts."])
@@ -4429,7 +4505,7 @@ local function BuildUI()
 			if s.key == key then
 				s.desc = not s.desc
 			else
-				db.sort = { key = key, desc = key == "count" or key == "level" or key == "vendor" or key == "de" }
+				db.sort = { key = key, desc = key == "count" or key == "level" and not ui.altsOn or key == "vendor" or key == "de" }
 			end
 			Changed()
 		end)
@@ -4508,6 +4584,9 @@ local function BuildUI()
 			if e.kind == "pet" then
 				GameTooltip:AddLine(e.petKind == "mount" and L["Mount not collected"] or e.petKind == "toy" and L["Toy not collected"]
 					or L["Pet not collected"], 0.80, 0.50, 1)
+			elseif e.kind == "recipe" and ui.altsOn then
+				ns.AltView.Tooltip(GameTooltip, ns.AltView.of[e])
+				GameTooltip:AddLine(" ")
 			elseif e.kind == "recipe" then
 				GameTooltip:AddLine(L["Recipe not learned"], 0.80, 0.50, 1)
 				if not e.learnable then GameTooltip:AddLine(L["You cannot learn it yet."], 1, 0.25, 0.25) end
@@ -4641,6 +4720,8 @@ local function BuildUI()
 	end
 	function ns.DrawTile(t, e)
 		t.e = e
+		local who = e and ui.altsOn and ns.AltView.of[e] or nil
+		ns.AltView.DrawTile(t, who)
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
 		-- at most two lines of name; a longer name takes the smaller font first, and is never cut:
@@ -4656,7 +4737,8 @@ local function BuildUI()
 			ns.SetName(t.name, e)
 			if t.name:IsTruncated() then
 				-- the third small line takes its room from the icon
-				size = max(14, size - 12)
+				-- (with dots in the corner the name must stay below them)
+				size = max(who and 18 or 14, size - 12)
 				t.icon:SetSize(size, size)
 				t.name:SetMaxLines(3)
 				ns.SetName(t.name, e)
@@ -5317,12 +5399,12 @@ do
 		local UI = _G.LibStub("BencepoUI-1.0")
 		settingsWin = UI:CreateWindow({ solid = true,
 			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
-			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
+			subtitle = VERSION, width = 520, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint",
 			bugUrl = BUG_URL, tabs = true, site = "https://bencepo.github.io/transmogsweep/",
 		})
 		local w = settingsWin
-		local X, R = 16, 250
+		local X, R = 16, 275
 		-- tabs (BencepoUI 33), in this order; the sections below pick theirs with w:Tab(key)
 		-- menu audit (Dec 25): the General tab became Known items (one page); "Learnable now" and the
 		-- set toast moved to List, the minimap switch to Look. A saved tab of the old layout follows.
@@ -5330,14 +5412,14 @@ do
 			db.uiTab = (type(db.uiPage) == "table" and db.uiPage.general == "more") and "list" or "known"
 		end
 		for _, t in ipairs({ { "list", L["List"], "shirt" }, { "ah", L["Auction house"], "gavel" },
-			{ "known", L["Known items"], "bag" }, { "look", L["Look"], "palette" } }) do
+			{ "known", L["Known items"], "bag" }, { "chars", L["Characters"], "users" }, { "look", L["Look"], "palette" } }) do
 			w:Tab(t[1], t[2], t[3])
 		end
 		w:Tab("list")
 
 		-- always visible: the two list actions and how it counts
 		local top = w:Banner(104)
-		local _, tiles = top:Tiles(0, 0, 446, 2, {
+		local _, tiles = top:Tiles(0, 0, 496, 2, {
 			{ "eye", L["Show hidden appearances"], function()
 				wipe(db.hidden)
 				Changed()
@@ -5350,7 +5432,7 @@ do
 		w:OnRefresh(function()
 			tiles[1]:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
 		end)
-		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
+		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 470)
 
 		-- collapsible sections, all closed at first
 		local sec = w:Section("list", L["List"], 128, "shirt")
@@ -5496,11 +5578,11 @@ do
 		end
 
 		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
-		-- (the section is the window's width: 470)
+		-- (the section is the window's width: 520)
 		w:Tab("known")
 		sec = w:Section("outside", L["Outside the auction house"], 200, "bag")
 		do
-			local MID = 235
+			local MID = 260
 			local function Centre(b, y)
 				local width = 40 + (b.label and b.label:GetStringWidth() or 0)
 				b:ClearAllPoints()
@@ -5633,6 +5715,9 @@ do
 			Centre(sec:Check(X, -176, L["Tick on known items"], L["A small tick in the corner of known items, so the colour is not the only sign."],
 				function() return db.knownTick end, function(v) db.knownTick = v and true or false Known.RefreshAll() end), -176)
 		end
+
+		w:Tab("chars")
+		ns.AltView.Settings(w, 520)
 
 		w:Tab("look")
 		sec = w:Section("style", L["Window"], 56, "palette")
@@ -5862,6 +5947,8 @@ function handlers.ADDON_LOADED(name)
 		if v ~= "known" then db.tipCache[id] = nil end
 	end
 	db.recipeKnown = db.recipeKnown or {} -- character -> itemID -> true: recipes already learned
+	ns.AltView.Setup({ db = function() return db end, C = C, Flat = Flat, Tip = Tip, charKey = CharKey,
+		professions = MyProfessions, changed = Changed })
 	db.lastFull = nil
 	local now = time()
 	for k, t in pairs(db.bought) do
@@ -5888,7 +5975,7 @@ function handlers.ADDON_LOADED(name)
 			e.nameLower = e.nameLower or (e.name or ""):lower()
 		end
 		store.recipe.items, store.recipe.listed, store.recipe.dataAt = lr.items, lr.listed or 0, lr.at
-		store.recipe.src = lr.src
+		store.recipe.src, store.recipe.subs = lr.src, lr.subs
 	else
 		db.lastRecipe = nil
 	end
