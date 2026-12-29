@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Long set and item names are no longer cut off in the list.
+
 ## 2.0.0
 
 TransmogSweep 2.0: transmog sets, known items marked outside the auction house, a Gallery view, a set complete toast, VendorFloor's full scan as the base, and a new look.
