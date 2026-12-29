@@ -543,7 +543,9 @@ function V.Settings(w, width)
 			local r, g, b = ClassColor(c.class)
 			row.name:SetText(Hex(r, g, b) .. c.name .. "|r " .. Hex(C.muted[1], C.muted[2], C.muted[3]) .. (c.level or "") .. "|r")
 			local faction = c.faction and (Global("FACTION_" .. c.faction:upper()) or c.faction)
-			row.realm:SetText(c.realm .. (faction and (" · " .. faction) or ""))
+			-- the game can give no realm name
+			local realm = c.realm or ""
+			row.realm:SetText(realm .. (faction and ((realm ~= "" and " · " or "") .. faction) or ""))
 			ns.FitLine(row.realm)
 			local text = Professions(c)
 			row.profs:SetText(text or L["Professions not read yet"])

@@ -4067,9 +4067,10 @@ local function ApplyColumns()
 		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
 		-- recipes for all characters: narrower columns, "For" (centred) in the level column's place
 		if alts and w > 0 then
-			w = key == "level" and 112 or key == "type" and 72 or key == "slot" and 96 or key == "price" and 100
-				or key == "count" and 56 or w
+			w = key == "level" and 112 or key == "slot" and 88 or key == "price" and 100 or key == "count" and 56 or w
 		end
+		-- recipes: the type column holds only the skill, vendor prices are small; the names get the room
+		if mode == "recipe" and w > 0 then w = key == "type" and 40 or key == "vendor" and 72 or w end
 		if key == "level" then ui.forRight = x + 18 end
 		local shown = w > 0
 		local h = ui.headers[key]
