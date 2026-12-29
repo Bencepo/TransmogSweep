@@ -90,4 +90,49 @@ A.Update(newer, me, who, {}, 1)
 A.Forget(newer, me)
 assert(newer.alts.v == 2 and newer.alts.other and not newer.alts.chars and #A.List(newer) == 0)
 
+-- what the list shows: who is listed, the dots' letters, who still needs a recipe
+db = { recipeKnown = {}, bought = {} }
+local function Add(name, class, faction, profs)
+	A.Update(db, name, { class = class, faction = faction, level = 60 }, profs, 1)
+end
+Add(me, "MAGE", "Alliance", { [TAILOR] = { rank = 100, max = 150 } })
+Add("Mira-Gehennas", "PRIEST", "Alliance", { [TAILOR] = { rank = 300, max = 300 } })
+Add("Mirko-Gehennas", "PRIEST", "Alliance", { [TAILOR] = { rank = 10, max = 75 }, [SMITH] = { rank = 1, max = 75 } })
+Add("Mara-Gehennas", "WARRIOR", "Alliance", nil)
+Add("Tavi-Gehennas", "ROGUE", "Horde", { [TAILOR] = { rank = 300, max = 300 } })
+Add("Kesh-Mirage Raceway", "HUNTER", "Alliance", { [TAILOR] = { rank = 300, max = 300 } })
+local listed = A.Listed(db, me)
+assert(Keys(listed) == "Aria,Mara,Mira,Mirko", Keys(listed)) -- other faction and realm left out
+assert(listed[1].current and not listed[2].current)
+assert(A.Subs(listed)[TAILOR] and A.Subs(listed)[SMITH])
+
+local labels = A.Initials(listed)
+assert(labels[me] == "A" and labels["Mara-Gehennas"] == "M") -- the warrior is the only "M" of its class
+assert(labels["Mira-Gehennas"] == "Ma" and labels["Mirko-Gehennas"] == "Mk", labels["Mirko-Gehennas"])
+labels = A.Initials({ { key = "1", name = "Mira", class = "PRIEST" }, { key = "2", name = "Milo", class = "PRIEST" },
+	{ key = "3", name = "Örn", class = "MAGE" }, { key = "4", name = "Öle", class = "MAGE" }, { key = "5", name = "M", class = "PRIEST" } })
+assert(labels["1"] == "Mr" and labels["2"] == "Ml" and labels["3"] == "Ör" and labels["4"] == "Öl" and labels["5"] == "M",
+	labels["1"] .. labels["2"] .. labels["3"] .. labels["4"])
+
+local recipe = { id = 1, sub = TAILOR, skill = 50, bind = 0, source = "r1" }
+local c = A.Candidates(db, recipe, me, true)
+assert(Keys(c.now) == "Aria,Mira" and Keys(c.later) == "Mirko" and Keys(c.lacking) == "Aria,Mira,Mirko", Keys(c.lacking))
+assert(c.now[1].sure and not c.now[2].sure) -- this character's tooltip was just read
+-- known on this character: still listed for the others
+db.recipeKnown[me] = { [1] = true }
+c = A.Candidates(db, recipe, me, true)
+assert(Keys(c.lacking) == "Mira,Mirko" and Keys(c.known) == "Aria")
+db.recipeKnown[me] = nil
+-- bought for a character: not needed there again, unless bought ones are shown
+db.bought["r1@Mira-Gehennas"] = 1
+assert(Keys(A.Candidates(db, recipe, me, true).lacking) == "Aria,Mirko")
+assert(Keys(A.Candidates(db, recipe, me, false).lacking) == "Aria,Mira,Mirko")
+db.bought["r1@" .. me], db.bought["r1@Mirko-Gehennas"] = 1, 1
+assert(#A.Candidates(db, recipe, me, true).lacking == 0)
+db.bought = {}
+-- a specialisation this character lacks: later, without a skill number
+recipe.blocked = true
+c = A.Candidates(db, recipe, me, true)
+assert(Keys(c.now) == "Mira" and Keys(c.later) == "Mirko,Aria" and c.later[2].missing == nil)
+
 print("alt_recipes_spec: ok")

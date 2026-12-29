@@ -1,4 +1,4 @@
--- TransmogSweep: recipes for alts (data only, nothing of it is shown yet)
+-- TransmogSweep: recipes for alts, the data (shown by AltView.lua)
 -- Copyright (c) 2026 Bencepo. All rights reserved. See LICENSE.
 --
 -- db.alts = { v = 1, chars = { ["Name-Realm"] = {
@@ -158,6 +158,116 @@ function A.Who(db, recipe, currentKey)
 		if a.missing ~= b.missing then return a.missing < b.missing end
 		return a.key < b.key
 	end)
+	return out
+end
+
+---------------------------------------------------------------------------
+-- What the list, the dots and the tooltip show
+---------------------------------------------------------------------------
+
+-- Can what the current character buys reach this one? Itself, or same realm and faction.
+local function Reachable(chars, key, currentKey)
+	if key == currentKey then return true end
+	local _, a = Split(key)
+	local _, b = Split(currentKey or "")
+	if a ~= b then return false end
+	local from, to = chars[currentKey], chars[key]
+	return not (from and from.f and to and to.f and from.f ~= to.f)
+end
+
+-- The characters the recipes are listed for, by name (entries as A.List gives them).
+function A.Listed(db, currentKey)
+	local chars = A.Store(db)
+	local list = {}
+	if not chars then return list end
+	for _, c in ipairs(A.List(db)) do
+		if Reachable(chars, c.key, currentKey) then
+			c.current = c.key == currentKey
+			list[#list + 1] = c
+		end
+	end
+	return list
+end
+
+-- The letters on each character's dot, key -> text: the initial; characters of one class with the
+-- same initial get a second letter, the first one that tells them apart ("Ma", "Mi").
+function A.Initials(list)
+	local out, groups, letters = {}, {}, {}
+	for _, c in ipairs(list) do
+		local t = {}
+		-- letters, not bytes (UTF-8)
+		for ch in c.name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do t[#t + 1] = ch end
+		letters[c.key] = t
+		local first = t[1] or "?"
+		out[c.key] = first
+		local group = tostring(c.class) .. " " .. first
+		groups[group] = groups[group] or {}
+		table.insert(groups[group], c.key)
+	end
+	for _, keys in pairs(groups) do
+		if #keys > 1 then
+			for _, key in ipairs(keys) do
+				local mine = letters[key]
+				-- the first position at which this name differs from each of the others
+				local at = 2
+				for _, other in ipairs(keys) do
+					if other ~= key then
+						local i = 2
+						while mine[i] and mine[i] == letters[other][i] do i = i + 1 end
+						if i > at then at = i end
+					end
+				end
+				out[key] = out[key] .. (mine[at] or "")
+			end
+		end
+	end
+	return out
+end
+
+-- The recipe subclasses of a list of characters, sub -> true.
+function A.Subs(list)
+	local subs = {}
+	for _, c in ipairs(list) do
+		for sub in pairs(c.profs or {}) do subs[sub] = true end
+	end
+	return subs
+end
+
+-- Who a recipe is for, among the characters that can be mailed. recipe: as for A.Who, plus
+-- source (the list's key, for bought marks) and blocked (the current character cannot learn it
+-- although its skill is high enough, e.g. a specialisation). hideBought: characters the recipe was
+-- bought for are left out.
+-- Returns { now, later, known, lacking }; lacking: now and later, the ones that still need it.
+function A.Candidates(db, recipe, currentKey, hideBought)
+	local chars = A.Store(db) or {}
+	local who = A.Who(db, recipe, currentKey)
+	local out = { now = {}, later = {}, known = {}, lacking = {}, req = recipe.req }
+	local function Wanted(e)
+		if not Reachable(chars, e.key, currentKey) then return false end
+		return not (hideBought and db.bought and db.bought[recipe.source .. "@" .. e.key])
+	end
+	local blocked
+	-- this character's tooltip has just been read: nothing of it is left to check
+	for _, list in ipairs({ who.now, who.later }) do
+		for _, e in ipairs(list) do
+			if e.current then e.sure = true end
+		end
+	end
+	for _, e in ipairs(who.now) do
+		if Wanted(e) then
+			if e.current and recipe.blocked then blocked = e else out.now[#out.now + 1] = e end
+		end
+	end
+	for _, e in ipairs(who.later) do
+		if Wanted(e) then out.later[#out.later + 1] = e end
+	end
+	out.later[#out.later + 1] = blocked
+	for _, e in ipairs(who.known) do
+		if Reachable(chars, e.key, currentKey) then out.known[#out.known + 1] = e end
+	end
+	for _, list in ipairs({ out.now, out.later }) do
+		for _, e in ipairs(list) do out.lacking[#out.lacking + 1] = e end
+	end
 	return out
 end
 
