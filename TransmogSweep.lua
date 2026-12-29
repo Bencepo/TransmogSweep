@@ -524,7 +524,7 @@ do
 			local spellName = (C_Spell and C_Spell.GetSpellName) or Global("GetSpellInfo")
 			if not ns.english and spellName then
 				for spell, sub in pairs({ [2108] = 1, [3908] = 2, [4036] = 3, [2018] = 4, [2550] = 5, [2259] = 6,
-					[3273] = 7, [7411] = 8, [7620] = 9, [25229] = 10, [45357] = 11 }) do
+					[3273] = 7, [7411] = 8, [7620] = 9 }) do
 					local name = spellName(spell)
 					if name then byName[name] = sub end
 				end
@@ -3109,19 +3109,17 @@ local function Purchased(auctionID)
 	Log("purchase completed %s (waiting for %s, state %s)", tostring(auctionID), tostring(buy.auctionID), tostring(buy.state))
 	if buy.state ~= "buying" or buy.auctionID ~= auctionID then return end
 	local e = buy.e
-	db.bought[BoughtKey(e)] = time()
-	if e.visual then db.bought["v" .. e.visual] = time() end
-	-- bought for the other characters who need it: hidden for them too, so it does not come back
+	-- one copy is for one character: this one if it needs it, else the first of the list (who can
+	-- learn it now comes first). The next scan lists it again for the others who still need it.
 	local mail
 	local who = e.kind == "recipe" and ns.AltView.On() and ns.AltView.of[e]
-	if who then
-		local names, mine = {}, false
-		for _, c in ipairs(who.lacking) do
-			db.bought[e.source .. "@" .. c.key] = time()
-			if c.current then mine = true else names[#names + 1] = c.name end
-		end
-		if not mine and names[1] then mail = tconcat(names, " / ") end
+	local to = who and who.lacking[1]
+	for _, c in ipairs(who and who.lacking or {}) do
+		if c.current then to = c end
 	end
+	db.bought[to and (e.source .. "@" .. to.key) or BoughtKey(e)] = time()
+	if e.visual then db.bought["v" .. e.visual] = time() end
+	if to and not to.current then mail = to.name end
 	if mail then
 		Print(L["Bought %s for %s. Mail it to %s."]:format(buy.link, Money(buy.price), mail))
 	elseif e.kind == "recipe" then

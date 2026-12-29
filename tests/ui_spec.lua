@@ -349,7 +349,7 @@ local function run(locale)
 	ns.SetRecipeAlts(true)
 	assert(names() == "r1,r2,r3", names())
 
-	-- buying: gone for everyone it was bought for, also after switching
+	-- buying: one copy is for one character; the row is gone until the next scan
 	local row = rows()[1]
 	row.scripts.OnClick(row, "LeftButton")
 	tick(1)
@@ -358,9 +358,9 @@ local function run(locale)
 	ui.buy.scripts.OnClick(ui.buy)
 	assert(bids == 77, tostring(bids))
 	fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
-	assert(db.bought["r1@Mira-Gehennas"] and db.bought["r1@Mirko-Gehennas"] and db.bought["r1@Aria-Gehennas"])
+	assert(db.bought["r1@Mira-Gehennas"] and not db.bought["r1@Mirko-Gehennas"] and not db.bought["r1@Aria-Gehennas"])
 	assert(not db.bought["r1@Tavi-Gehennas"])
-	assert(prints[#prints]:find("Mira / Mirko", 1, true), prints[#prints])
+	assert(prints[#prints]:find("Mira", 1, true) and not prints[#prints]:find("Mirko", 1, true), prints[#prints])
 	ns.SetRecipeAlts(false)
 	ns.SetRecipeAlts(true)
 	assert(names() == "r2,r3", names())
