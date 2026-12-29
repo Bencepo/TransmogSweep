@@ -518,6 +518,16 @@ do
 			AddProfessions(mine, byName, GetProfessions())
 		end
 		if not next(mine) and GetNumSkillLines and GetSkillLineInfo then
+			-- the skill line's name, by the profession's spell: the subclass name can differ from it
+			-- outside English
+			local spellName = (C_Spell and C_Spell.GetSpellName) or Global("GetSpellInfo")
+			if not ns.english and spellName then
+				for spell, sub in pairs({ [2108] = 1, [3908] = 2, [4036] = 3, [2018] = 4, [2550] = 5, [2259] = 6,
+					[3273] = 7, [7411] = 8, [7620] = 9, [25229] = 10, [45357] = 11 }) do
+					local name = spellName(spell)
+					if name then byName[name] = sub end
+				end
+			end
 			for i = 1, GetNumSkillLines() do
 				local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
 				local sub = name and not isHeader and byName[name]
@@ -1246,13 +1256,15 @@ local function LookText(e)
 			end
 		end
 	end
-	t = " " .. tconcat(parts, " "):gsub("[^%a]", " ") .. " "
+	-- outside English only punctuation goes: %a would cut letters like umlauts out of the names
+	t = " " .. tconcat(parts, " "):gsub(ns.english and "[^%a]" or "%p", " ") .. " "
 	lookNames[key] = t
 	return t
 end
 
+-- the words are English: off on other clients (db.color is left as it is)
 local function ColorFits(e)
-	local words = db.color and COLORS_BY_KEY[db.color]
+	local words = ns.english and db.color and COLORS_BY_KEY[db.color]
 	if not words then return true end
 	local text = LookText(e)
 	for i = 1, #words do
@@ -1593,6 +1605,8 @@ end
 -- The name stem of an item: lower-case key and the stem as written; nil when the name has no slot
 -- word, or the stem is too short or only generic words ("Heavy", "Fine").
 function Sets.Stem(name, slot)
+	-- the slot words are English: no name sets on other clients (item sets go by their ID)
+	if not ns.english then return nil end
 	local low = name:lower()
 	local cut = #low
 	for _, s in ipairs(Sets.SUFFIX) do
@@ -1694,17 +1708,30 @@ function Sets.ReadItem(itemID)
 		return false
 	end
 	local sid = (type(setID) == "number" and setID > 0) and setID or 0
-	db.setItems[itemID] = sid .. "\t" .. name
+	Sets.names[itemID] = sid .. "\t" .. name
 	Sets.info[itemID] = { sid, name }
 	Sets.groupDirty = true
 	return true
 end
 
--- The item names and set IDs of earlier sessions (db.setItems), read once per session.
+-- Item names are in the client's language: English clients keep theirs in db.setItems (mark of a
+-- whole read: db.setsReadAt), other languages in a table of their own, so neither overwrites the other.
+function Sets.UseCache()
+	if ns.english then
+		Sets.names, Sets.readKey = db.setItems, "setsReadAt"
+		return
+	end
+	local locale = GetLocale()
+	db.setItemsOther = type(db.setItemsOther) == "table" and db.setItemsOther or {}
+	db.setItemsOther[locale] = db.setItemsOther[locale] or {}
+	Sets.names, Sets.readKey = db.setItemsOther[locale], "setsReadAt_" .. locale
+end
+
+-- The item names and set IDs of earlier sessions (Sets.names), read once per session.
 function Sets.ReadCache()
 	if Sets.cacheRead then return end
 	Sets.cacheRead = true
-	for id, v in pairs(db.setItems) do
+	for id, v in pairs(Sets.names) do
 		local sid, name = v:match("^(%d+)\t(.*)$")
 		if sid then Sets.info[id] = { tonumber(sid), name } end
 	end
@@ -1736,7 +1763,7 @@ function Sets.Load()
 	if ld.state then return end
 	Sets.ReadCache()
 	wipe(ld.visuals)
-	if db.setsReadAt and next(db.setLooks) then
+	if db[Sets.readKey] and next(db.setLooks) then
 		for id in pairs(db.setLooks) do ld.visuals[#ld.visuals + 1] = id end
 		Sets.partial, ld.cached = false, true
 		ld.state, ld.at, ld.vi = "walk", GetTime(), 0
@@ -1766,7 +1793,7 @@ function Sets.Step()
 	ld.ticking = false
 	-- a learned look waits for the list (no whole read yet for Sets.Direct): bigger chunks and shorter
 	-- retry waits, a few seconds in all
-	local hurry = next(Sets.fresh) ~= nil and not (db and db.setsReadAt)
+	local hurry = next(Sets.fresh) ~= nil and not (db and db[Sets.readKey])
 	if ld.state == "walk" then
 		local stop = min(ld.vi + (ld.cached and 1000 or hurry and 400 or 50), #ld.visuals)
 		if ld.cached then
@@ -1798,7 +1825,7 @@ function Sets.Step()
 				Sets.Trace(ld.cached and "list from the cache done" or "whole read done")
 				-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct),
 				-- and later sessions build the list from it (Sets.Load)
-				if not ld.cached then db.setsReadAt = time() end
+				if not ld.cached then db[Sets.readKey] = time() end
 			end
 			ld.state = "done"
 		end
@@ -4333,7 +4360,9 @@ local function BuildUI()
 	ui.modeSet:SetText(L["Sets"])
 	ui.modeSet:SetScript("OnClick", function() Sets.Pick("set") end)
 	ui.modeSet:SetPoint("LEFT", ui.maxBox, "RIGHT", 14, 0)
-	Tip(ui.modeSet, L["Sets"], L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."])
+	local setsTip = L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."]
+	if not ns.english then setsTip = setsTip .. "\n\n" .. L["Sets by name and the colour filter need an English game client."] end
+	Tip(ui.modeSet, L["Sets"], setsTip)
 
 	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
 		function(v) db.unique = v end,
@@ -4910,7 +4939,7 @@ function Sets.Learned()
 	Sets.learnTimer = nil
 	if not db or not next(Sets.fresh) then return end
 	Sets.Trace("Learned: list %s%s, whole read before: %s", tostring(Sets.load.state),
-		Sets.Loading() and " (reading)" or "", db.setsReadAt and "yes" or "no")
+		Sets.Loading() and " (reading)" or "", db[Sets.readKey] and "yes" or "no")
 	if InCombatLockdown() then
 		Sets.Trace("Learned: in combat, waits")
 		Sets.WaitCombat()
@@ -5112,7 +5141,7 @@ function Sets.DirectItem(source, itemID, seen)
 		if seen["i" .. sid] then return true end
 		-- the cache must hold every piece of the set: from a whole read, or each name the item's
 		-- tooltip lists for the set; otherwise the list decides (no complete from a partial cache)
-		local covered = db.setsReadAt and true or Sets.Covered(itemID, sid)
+		local covered = db[Sets.readKey] and true or Sets.Covered(itemID, sid)
 		if covered == nil then
 			Sets.Trace("Direct %s: item %d tooltip still loading", tostring(source), itemID)
 			return false
@@ -5139,7 +5168,7 @@ function Sets.DirectItem(source, itemID, seen)
 		return true
 	end
 	-- a name set has no list of its own to check the cache against: only after a whole read
-	if not db.setsReadAt then
+	if not db[Sets.readKey] then
 		Sets.Trace("Direct %s: name set '%s' waits for the first whole read", tostring(source), key)
 		return true
 	end
@@ -5336,6 +5365,11 @@ do
 		-- recipes: a list filter like the four above (was General > Sets & more)
 		sec:Check(X, -104, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
+		if not ns.english then
+			sec.h = 156
+			sec:Text(X, -130, L["Sets by name and the colour filter need an English game client."], 480)
+			w:Relayout()
+		end
 
 		w:Tab("ah")
 		sec = w:Section("ah", L["Auction house"], 128, "gavel")
@@ -5778,11 +5812,18 @@ function handlers.ADDON_LOADED(name)
 	db.bought = db.bought or {}
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
 	-- itemID -> "source:look" for the sets of a learned look; without it (before 2.0.2) read once more
-	if type(db.setLooks) ~= "table" then db.setLooks, db.setsReadAt = {}, nil end
+	local newBuild = false
+	if type(db.setLooks) ~= "table" then db.setLooks, newBuild = {}, true end
 	-- a new game build can bring items and looks: one whole read again
 	local build = Sets.Build()
-	if db.setsBuild and db.setsBuild ~= build then db.setLooks, db.setsReadAt = {}, nil end
+	if db.setsBuild and db.setsBuild ~= build then db.setLooks, newBuild = {}, true end
 	db.setsBuild = build
+	if newBuild then
+		for k in pairs(db) do
+			if type(k) == "string" and k:find("^setsReadAt") then db[k] = nil end
+		end
+	end
+	Sets.UseCache()
 	db.setsDone = type(db.setsDone) == "table" and db.setsDone or {} -- set key -> time() it was complete
 	db.minimap = db.minimap or {}
 	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)
@@ -5898,7 +5939,7 @@ function handlers.PLAYER_LOGIN()
 	end)
 	-- no whole read of the collection yet on this account: one in the background (normal pace), so
 	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
-	if db and db.setToast and not db.setsReadAt then
+	if db and db.setToast and not db[Sets.readKey] then
 		local function Read()
 			if Sets.load.state then return end
 			if InCombatLockdown() then C_Timer.After(20, Read) else Sets.Load() end

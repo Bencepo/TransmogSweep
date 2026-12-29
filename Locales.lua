@@ -9,3 +9,8 @@ local _, ns = ...
 
 local L = setmetatable({}, { __index = function(_, key) return key end })
 ns.L = L
+
+-- Parts that read English words in item names (the colour filter, sets by name) only run on an
+-- English client; everything else goes by IDs or the game's own texts.
+local locale = GetLocale and GetLocale() or "enUS"
+ns.english = locale == "enUS" or locale == "enGB"
