@@ -244,7 +244,8 @@ function V.DrawCell(row, who, right)
 		row.who = h
 	end
 	-- four and more: the first two and "+n"; every waiting one with its number, as far as they fit
-	local glasses, width = 4
+	local width
+	local glasses = 4
 	repeat
 		glasses = glasses - 1
 		width = Layout(h, who, 18, 3, glasses)
