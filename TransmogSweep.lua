@@ -1841,8 +1841,7 @@ function Sets.Step()
 			ld.state = "done"
 		end
 		-- the set list is complete now: sets already complete are marked, a learned piece toasts
-		Sets.Settle()
-		Sets.Learned()
+		if Sets.Settle() then Sets.Learned() end
 	end
 	-- the view follows every 2 s while reading, and once at the end
 	if not busy or GetTime() - (ld.shownAt or 0) > 2 then
@@ -1876,13 +1875,39 @@ function Sets.Progress()
 	return min(99, 50 + floor(ld.qi / max(1, #ld.queue) * 50))
 end
 
+-- Grouping and judging the whole list asks the game about thousands of looks (Dec 30, SpikeSpotter:
+-- 148 and 214 ms in one frame, two seconds after the first look learned in a session). In the
+-- background it runs as a coroutine (Sets.job), a few ms per frame: Sets.Breathe hands the frame back.
+Sets.BUDGET = 4 -- ms per frame
+function Sets.Breathe()
+	if Sets.stopAt and debugprofilestop() > Sets.stopAt then coroutine.yield() end
+end
+
+-- Goes on with the background run until stopAt (nil: to its end). true: nothing is left of it.
+function Sets.Run(stopAt)
+	local job = Sets.job
+	if not job then return true end
+	Sets.stopAt = stopAt
+	local ok, err = coroutine.resume(job)
+	Sets.stopAt = nil
+	if ok and coroutine.status(job) ~= "dead" then return false end
+	Sets.job = nil
+	if not ok then error(err, 0) end
+	return true
+end
+
 -- Item sets (by set ID) and name sets (by stem and armour type; a cloak of the same stem joins
 -- every armour type) from all items read so far.
 function Sets.Group()
 	Sets.groupDirty = false
 	local bySet, byStem, cloaks = {}, {}, {}
 	Sets.withSet = 0
-	for id, it in pairs(Sets.coll) do
+	-- the item IDs first: items may join while a background run waits for the next frame
+	local ids = {}
+	for id in pairs(Sets.coll) do ids[#ids + 1] = id end
+	for _, id in ipairs(ids) do
+		Sets.Breathe()
+		local it = Sets.coll[id]
 		local info = it and Sets.info[id]
 		if info then
 			local piece = { itemID = id, source = it.source, visual = it.visual, slot = it.slot, inv = it.inv, sub = it.sub }
@@ -1911,10 +1936,9 @@ function Sets.Group()
 			end
 		end
 	end
-	local itemSets, nameSets = Sets.itemSets, Sets.nameSets
-	wipe(itemSets)
-	wipe(nameSets)
+	local itemSets, nameSets = {}, {}
 	for sid, g in pairs(bySet) do
+		Sets.Breathe()
 		local pieces = Sets.Slot(g, true)
 		if pieces[2] then
 			local id = "i" .. sid
@@ -1928,6 +1952,7 @@ function Sets.Group()
 		end
 	end
 	for gk, g in pairs(byStem) do
+		Sets.Breathe()
 		if g.n >= Sets.MIN_SLOTS then
 			local all = {}
 			for _, list in pairs(g.slots) do
@@ -1944,6 +1969,7 @@ function Sets.Group()
 			nameSets[#nameSets + 1] = set
 		end
 	end
+	Sets.itemSets, Sets.nameSets = itemSets, nameSets
 	-- which sets hold which look, for the set complete toast; complete sets are only judged on the
 	-- whole list (a set still loading can look complete)
 	Sets.MapBuild()
@@ -2136,6 +2162,7 @@ function Sets.BuildView()
 		end
 	end
 	Sets.Kick()
+	Sets.Run() -- the view needs the list now: a background run is finished first
 	if Sets.groupDirty then Sets.Group() end
 	local list = Sets.combined
 	wipe(list)
@@ -4874,6 +4901,7 @@ function Sets.MapBuild()
 		if list[#list] ~= set then list[#list + 1] = set end
 	end
 	local function Each(set)
+		Sets.Breathe()
 		for _, p in ipairs(Sets.pieces[set.setID] or Sets.none) do
 			Add(bs, p.source, set)
 			Add(bv, p.visual, set)
@@ -4889,6 +4917,7 @@ function Sets.MapBuild()
 	wipe(api)
 	local all = Sets.List()
 	for _, set in ipairs(all or Sets.none) do
+		Sets.Breathe()
 		if Sets.Pieces(set.setID) then api[#api + 1] = set end
 	end
 	if #api >= Sets.MIN_API then
@@ -4983,19 +5012,39 @@ end
 function Sets.Sweep()
 	Sets.needSweep = false
 	if not db then return end
-	for _, set in ipairs(Sets.itemSets) do Sets.CheckOne(set) end
-	for _, set in ipairs(Sets.nameSets) do Sets.CheckOne(set) end
-	for _, set in ipairs(Sets.apiSets) do Sets.CheckOne(set) end
+	for _, list in ipairs({ Sets.itemSets, Sets.nameSets, Sets.apiSets }) do
+		for _, set in ipairs(list) do
+			Sets.Breathe()
+			Sets.CheckOne(set)
+		end
+	end
 end
 
--- After the collection was read: the set list brought up to date and judged once.
+-- After the collection was read: the set list brought up to date and judged once, over several
+-- frames (Sets.Run). false: still at it, Sets.Learned follows when it is done.
 function Sets.Settle()
-	if Sets.load.state ~= "done" or Sets.Loading() then return end
-	if Sets.groupDirty or not Sets.mapped then
-		Sets.Group()
-	elseif Sets.needSweep then
-		Sets.Sweep()
+	if Sets.load.state ~= "done" or Sets.Loading() then return true end
+	if not Sets.job then
+		if Sets.groupDirty or not Sets.mapped then
+			Sets.job = coroutine.create(Sets.Group)
+		elseif Sets.needSweep then
+			Sets.job = coroutine.create(Sets.Sweep)
+		else
+			return true
+		end
 	end
+	-- done, and nothing joined the list meanwhile?
+	if Sets.Run(debugprofilestop() + Sets.BUDGET) and not Sets.groupDirty then return true end
+	if not Sets.settling then
+		Sets.settling = true
+		C_Timer.After(0, Sets.SettleNext)
+	end
+	return false
+end
+
+function Sets.SettleNext()
+	Sets.settling = nil
+	if Sets.Settle() then Sets.Learned() end
 end
 
 -- TRANSMOG_COLLECTION_SOURCE_ADDED: noted, checked a second later (several at once: one check).
@@ -5061,7 +5110,7 @@ function Sets.Learned()
 	end
 	Sets.Kick()
 	if Sets.Loading() then return end
-	Sets.Settle()
+	if not Sets.Settle() then return end
 	for source, visual in pairs(Sets.fresh) do
 		for _, set in ipairs(Sets.bySource[source] or Sets.none) do Sets.CheckOne(set) end
 		for _, set in ipairs(visual and Sets.byVisual[visual] or Sets.none) do Sets.CheckOne(set) end
