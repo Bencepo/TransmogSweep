@@ -761,39 +761,40 @@ local Known = { cache = {}, tries = {}, cls = {}, pending = {}, pendingBag = {},
 do
 -- What an item is for this character: "known", "later" (skill or level too low), "unusable" (wrong
 -- class, armour type or profession), false: none of these (new, or nothing to collect), nil: the
--- item's data is still loading. item: an item link or an item ID.
+-- item's data is still loading. item: an item link or an item ID. Second value with a state: the
+-- part of the cache it belongs to ("recipe", "pet", "gear"), so a change empties only that part.
 function Known.Of(item)
 	local id, _, _, inv, _, classID, subID = GetItemInfoInstant(item)
 	if type(item) == "string" then
 		local species = tonumber(item:match("battlepet:(%d+)"))
-		if species then return Pet.Journal({ species = species }) and "known" or false end
+		if species then return Pet.Journal({ species = species }) and "known" or false, "pet" end
 	end
 	if not id then return nil end
 	if classID == RECIPE_CLASS then
 		local cache = RecipeKnownCache()
-		if cache[id] then return "known" end
+		if cache[id] then return "known", "recipe" end
 		local rs = RecipeState(id)
 		if not rs then return nil end
 		if rs.known then
 			cache[id] = true
-			return "known"
+			return "known", "recipe"
 		end
-		if not subID or subID < 1 or subID > 11 then return false end -- books and others: no profession
+		if not subID or subID < 1 or subID > 11 then return false, "recipe" end -- books and others: no profession
 		local prof = MyProfessions()[subID]
-		if not prof then return "unusable" end
-		if not rs.canLearn or (rs.skill or 0) > (prof.rank or 0) then return "later" end
-		return false
+		if not prof then return "unusable", "recipe" end
+		if not rs.canLearn or (rs.skill or 0) > (prof.rank or 0) then return "later", "recipe" end
+		return false, "recipe"
 	end
 	local kind = Pet.KindOf(id, classID, subID)
 	if kind == false then return nil end
 	if kind then
 		local k = Pet.Known({ id = id, petKind = kind })
 		if k == nil then return nil end
-		return k and "known" or false
+		return k and "known" or false, "pet"
 	end
-	if classID ~= 2 and classID ~= 4 then return false end
+	if classID ~= 2 and classID ~= 4 then return false, "gear" end
 	local visual, source = TC.GetItemInfo(item)
-	if not source then return false end -- rings, trinkets and other gear without a look
+	if not source then return false, "gear" end -- rings, trinkets and other gear without a look
 	local can = Collectable(source)
 	if can == nil then return nil end
 	local e = { source = source, visual = visual, class = classID, sub = subID, inv = inv }
@@ -805,33 +806,20 @@ function Known.Of(item)
 		if not tip then return nil end
 		isKnown = tip ~= "unknown" -- "other": the look is known through another item (Ben, #30 2a)
 	end
-	if isKnown then return "known" end
-	if not ClassFits(e) then return "unusable" end
+	if isKnown then return "known", "gear" end
+	if not ClassFits(e) then return "unusable", "gear" end
 	local req = select(5, GetItemInfo(item))
-	if req and req > (UnitLevel("player") or 0) then return "later" end
-	return false
-end
-
--- What a cached item is, so a change empties only its part of the cache: "recipe", "pet", "gear".
-function Known.ClassOf(item)
-	local id, _, _, _, _, classID, subID = GetItemInfoInstant(item)
-	if type(item) == "string" and item:find("battlepet:", 1, true) then return "pet" end
-	if not id then return "gear" end
-	if classID == RECIPE_CLASS then return "recipe" end
-	local kind = Pet.KindOf(id, classID, subID)
-	if kind then return "pet" end
-	return "gear"
+	if req and req > (UnitLevel("player") or 0) then return "later", "gear" end
+	return false, "gear"
 end
 
 -- Known.Of with a cache per item; nil (still loading) is not kept.
 function Known.State(item)
 	local s = Known.cache[item]
 	if s ~= nil then return s end
-	s = Known.Of(item)
-	if s ~= nil then
-		Known.cache[item] = s
-		Known.cls[item] = Known.ClassOf(item)
-	end
+	local cls
+	s, cls = Known.Of(item)
+	if s ~= nil then Known.cache[item], Known.cls[item] = s, cls end
 	return s
 end
 
@@ -961,6 +949,11 @@ function Known.RefreshAll()
 	if not (db and db.knownOn) then
 		for button in pairs(Known.tint) do Known.Hide(button) end
 	end
+	Known.BagRefresh()
+end
+
+-- Asks Baganator to redraw all of its item buttons (they then come back through our hook).
+function Known.BagRefresh()
 	local bag = Global("Baganator")
 	if Known.bagOn and bag and bag.API and bag.API.RequestItemButtonsRefresh then pcall(bag.API.RequestItemButtonsRefresh) end
 end
@@ -971,32 +964,22 @@ end
 function Known.Retry()
 	Known.waiting = false
 	if Known.full then return Known.RefreshAll() end
-	local done, bagDone, left = {}, false, false
+	local done, bagDone = {}, false
 	for item in pairs(Known.pending) do
 		if Known.State(item) ~= nil then
 			done[item] = true
 			if Known.pendingBag[item] then bagDone = true end
 			Known.pending[item], Known.pendingBag[item], Known.tries[item] = nil, nil, nil
-		else
-			left = true
 		end
 	end
-	for button, args in pairs(Known.args) do
-		if done[args[1]] and button:IsVisible() then Known.Apply(button, args[1], args[2]) end
-	end
-	local bag = Global("Baganator")
-	if bagDone and Known.bagOn and bag and bag.API and bag.API.RequestItemButtonsRefresh then
-		pcall(bag.API.RequestItemButtonsRefresh)
-	end
-	-- the rest once more, each item up to its 10 tries
-	if left then
-		for item in pairs(Known.pending) do
-			local n = (Known.tries[item] or 0) + 1
-			Known.tries[item] = n
-			if n > 10 then Known.pending[item], Known.pendingBag[item] = nil, nil end
+	if next(done) then
+		for button, args in pairs(Known.args) do
+			if done[args[1]] and button:IsVisible() then Known.Apply(button, args[1], args[2]) end
 		end
-		if next(Known.pending) then Known.Later() end
 	end
+	if bagDone then Known.BagRefresh() end
+	-- the rest once more, each item up to its 10 tries (Known.Wait keeps its pendingBag mark)
+	for item in pairs(Known.pending) do Known.Wait(item) end
 end
 
 -- full: every button again (Known.RefreshAll), else only the items still loading (Known.Retry).
@@ -2742,11 +2725,12 @@ end
 -- One table for the main chunk (near Lua's 200-locals limit).
 ns.VF = { BATCH = 300, CLASSES = { 2, 4, 9, 15, 17 }, NO_INFO = {}, BATTLE_PET = 17 }
 
--- VendorFloor's API, when VendorFloor is loaded and new enough
+-- VendorFloor's API, when VendorFloor is loaded and new enough; else nil and why not
 function ns.VF.API()
 	local api = Global("VendorFloorAPI")
-	if type(api) == "table" and type(api.version) == "number" and api.version >= 1 then return api end
-	return nil
+	if type(api) ~= "table" then return nil, "VendorFloor is not loaded" end
+	if type(api.version) == "number" and api.version >= 1 then return api end
+	return nil, "VendorFloor's API is older than version 1"
 end
 
 -- Share of the auctions a VendorFloor scan may leave out (items whose data never loaded) and still
@@ -2810,9 +2794,8 @@ end
 -- VendorFloor's last full scan of this session when it is (nearly) complete and less than an hour
 -- old (like a saved scan of our own), with the API
 function ns.VF.Info()
-	local api = Global("VendorFloorAPI")
-	if type(api) ~= "table" then ns.VF.reason = "VendorFloor is not loaded" return nil end
-	if not ns.VF.API() then ns.VF.reason = "VendorFloor's API is older than version 1" return nil end
+	local api, missing = ns.VF.API()
+	if not api then ns.VF.reason = missing return nil end
 	if type(api.GetScanInfo) ~= "function" or type(api.IterateScan) ~= "function" then
 		ns.VF.reason = "VendorFloor's API has no GetScanInfo/IterateScan"
 		return nil
@@ -3742,6 +3725,7 @@ local HEADS = {
 -- One row of the Sets view: a set (chevron, name, collected, missing, cost) or one of its pieces.
 function Sets.DrawRow(row, x)
 	local art = "Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\"
+	row:Show() -- before ns.FitLine: a hidden row may have no width yet
 	row.vendor:SetText("")
 	row.de:SetText("")
 	row.level:SetText("")
@@ -3755,6 +3739,7 @@ function Sets.DrawRow(row, x)
 		-- still cut: without the "game set" note (the tooltip has it)
 		if label ~= "" and row.name.IsTruncated and row.name:IsTruncated() then
 			row.name:SetText(chevron .. (x.set.name or "?"))
+			ns.FitLine(row.name)
 		end
 		row.name:SetTextColor(unpack(C.text))
 		row.slot:SetText(("%d/%d"):format(x.have, x.total))
@@ -3776,13 +3761,13 @@ function Sets.DrawRow(row, x)
 			row.name:SetText("      " .. (name or "?"))
 			row.name:SetTextColor(unpack(C.muted))
 		end
+		ns.FitLine(row.name)
 		row.slot:SetText(inv and _G[inv] or "")
 		row.type:SetText(x.bought and L["Bought"] or offer and L["On sale"] or L["Not on sale"])
 		row.count:SetText(offer and tostring(offer.n or 1) or "")
 		row.price:SetText(offer and Money(offer.price) or "")
 		row.sel:SetShown(offer ~= nil and offer == selected)
 	end
-	row:Show()
 end
 
 -- The item's name in its quality colour, for a row or a tile.
@@ -3815,8 +3800,10 @@ local function RedrawRows()
 		if e and Sets.on then
 			Sets.DrawRow(row, e)
 		elseif e then
+			row:Show() -- before ns.FitLine: a hidden row may have no width yet
 			row.icon:SetTexture(e.icon)
 			ns.SetName(row.name, e)
+			ns.FitLine(row.name)
 			if e.kind == "pet" then
 				row.slot:SetText(Pet.KIND_NAMES[e.petKind] or "")
 				row.type:SetText(e.subName or "")
@@ -3843,7 +3830,6 @@ local function RedrawRows()
 			end
 			row.de:SetText(ui.deOn and ns.VF.DEText(e) or "")
 			row.sel:SetShown(e == selected)
-			row:Show()
 		else
 			row:Hide()
 		end
@@ -5501,6 +5487,20 @@ do
 			w:Relayout()
 		end
 
+		-- the set complete toast: a section of the List tab (menu audit)
+		sec = w:Section("setdone", L["Sets"], 86, "bell")
+		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
+			function() return db.setToast end, function(v) db.setToast = v and true or false end)
+		do
+			local sound = sec:Dropdown(X, -38, L["Sound"], 200, function() return UI:SoundChoices() end,
+				function() return db.setSound end, function(v)
+					db.setSound = v
+					UI:PlaySound(v)
+				end, L["Played with the set complete toast."])
+			local test = sec:Button(L["Test"], 60, Sets.TestToast, L["Shows a sample toast with its sound."])
+			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
+		end
+
 		w:Tab("ah")
 		sec = w:Section("ah", L["Auction house"], 128, "gavel")
 		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
@@ -5609,21 +5609,6 @@ do
 			netBox:SetShown(NetMode() ~= "off")
 			if not netBox:HasFocus() then ShowAmount() end
 		end)
-
-		-- the set complete toast: a section of the List tab (menu audit)
-		w:Tab("list")
-		sec = w:Section("setdone", L["Sets"], 86, "bell")
-		sec:Check(X, -8, L["Toast when a set is complete"], L["A message on screen, with a sound, when an appearance you learn completes a transmog set. Each set once. Click it at the auction house to open the Sets view. Move it in Edit Mode."],
-			function() return db.setToast end, function(v) db.setToast = v and true or false end)
-		do
-			local sound = sec:Dropdown(X, -38, L["Sound"], 200, function() return UI:SoundChoices() end,
-				function() return db.setSound end, function(v)
-					db.setSound = v
-					UI:PlaySound(v)
-				end, L["Played with the set complete toast."])
-			local test = sec:Button(L["Test"], 60, Sets.TestToast, L["Shows a sample toast with its sound."])
-			test:SetPoint("LEFT", sound, "RIGHT", 10, 0)
-		end
 
 		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
 		-- (the section is the window's width: 520)
