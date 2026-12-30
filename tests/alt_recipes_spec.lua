@@ -47,10 +47,7 @@ assert(Keys(r.now) == "Aria,Dain", Keys(r.now))
 assert(Keys(r.later) == "Bren" and r.later[1].missing == 35 and r.later[1].sure)
 assert(Keys(r.known) == "Cora")
 assert(Keys(r.unknown) == "Edda")
-assert(r.now[1].current and r.now[1].mail == nil and not r.now[1].sure)
-assert(r.later[1].mail == true)
-assert(r.known[1].mail == false and r.known[1].why == "faction")
-assert(r.now[2].mail == false and r.now[2].why == "realm")
+assert(r.now[1].current and not r.now[1].sure)
 
 -- a specialisation line cannot be checked for anyone
 r = A.Who(db, { id = 1, sub = TAILOR, skill = 1, bind = 0, req = "Requires Shadoweave Tailoring" }, me)

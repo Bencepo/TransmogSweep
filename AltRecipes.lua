@@ -102,22 +102,10 @@ function A.List(db)
 	return list
 end
 
--- Can the current character mail this one? Same realm and faction only. Connected realms and
--- account-wide mail of this client are not checked (untested in game).
-local function Mail(from, fromKey, to, toKey)
-	if not from or fromKey == toKey then return nil end
-	local _, a = Split(fromKey)
-	local _, b = Split(toKey)
-	if a ~= b then return false, "realm" end
-	if not (from.f and to.f) then return nil end
-	if from.f ~= to.f then return false, "faction" end
-	return true
-end
-
 -- Who could learn a recipe item. recipe: { id = itemID, sub = recipe subclass, skill = required
 -- rank (nil: tooltip not read), bind = bind type, req = specialisation or reputation line }.
 -- Returns { now, later, known, unknown }, arrays of { key, name, class, faction, level, rank,
--- missing, sure, current, mail, why }. sure = false: that character's tooltip was never read for
+-- missing, sure, current }. sure = false: that character's tooltip was never read for
 -- this recipe (it may know it already), or recipe.req cannot be checked for it.
 -- unknown: professions never read, or the recipe's skill not known yet.
 -- Characters without the profession are in no list; a bind-on-pickup recipe has empty lists.
@@ -125,7 +113,6 @@ function A.Who(db, recipe, currentKey)
 	local out = { now = {}, later = {}, known = {}, unknown = {}, req = recipe.req }
 	local chars = A.Store(db)
 	if not chars or recipe.bind == BIND_ON_PICKUP then return out end
-	local from = currentKey and chars[currentKey]
 	for key, c in pairs(chars) do
 		local prof = c.p and c.p[recipe.sub]
 		local knows = db.recipeKnown and db.recipeKnown[key] and db.recipeKnown[key][recipe.id]
@@ -133,7 +120,6 @@ function A.Who(db, recipe, currentKey)
 			local name = Split(key)
 			local e = { key = key, name = name, class = c.c, faction = c.f, level = c.l,
 				rank = prof and prof[1], current = key == currentKey }
-			e.mail, e.why = Mail(from, currentKey, c, key)
 			local list
 			if knows then
 				list, e.sure = out.known, true
@@ -165,7 +151,8 @@ end
 -- What the list, the dots and the tooltip show
 ---------------------------------------------------------------------------
 
--- Can what the current character buys reach this one? Itself, or same realm and faction.
+-- Can what the current character buys reach this one? Itself, or same realm and faction. Connected
+-- realms and account-wide mail of this client are not checked (untested in game).
 local function Reachable(chars, key, currentKey)
 	if key == currentKey then return true end
 	local _, a = Split(key)

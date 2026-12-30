@@ -244,12 +244,11 @@ function V.DrawCell(row, who, right)
 		row.who = h
 	end
 	-- four and more: the first two and "+n"; every waiting one with its number, as far as they fit
-	local glasses = 3
-	local width = Layout(h, who, 18, 3, glasses)
-	while width > CELL_WIDTH and glasses > 0 do
+	local glasses, width = 4
+	repeat
 		glasses = glasses - 1
 		width = Layout(h, who, 18, 3, glasses)
-	end
+	until width <= CELL_WIDTH or glasses == 0
 	h:SetWidth(width)
 	h:ClearAllPoints()
 	h:SetPoint("CENTER", row, "RIGHT", right - CELL_WIDTH / 2, 0)
@@ -484,25 +483,20 @@ function V.Settings(w, width)
 		row:SetWidth(cardW - 2)
 		row.dot = NewDot(row, 24)
 		row.dot:SetPoint("LEFT", 9, 0)
-		row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		row.name:SetPoint("LEFT", 43, 7)
-		row.name:SetWidth(136)
-		row.name:SetJustifyH("LEFT")
+		local function Text(side, x, y, textW, font)
+			local fs = row:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+			fs:SetPoint(side, x, y)
+			fs:SetWidth(textW)
+			fs:SetJustifyH(side)
+			return fs
+		end
+		row.name = Text("LEFT", 43, 7, 136, "GameFontHighlight")
 		row.name:SetWordWrap(false)
-		row.realm = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		row.realm:SetPoint("LEFT", 43, -8)
-		row.realm:SetWidth(136)
-		row.realm:SetJustifyH("LEFT")
+		row.realm = Text("LEFT", 43, -8, 136)
 		row.realm:SetWordWrap(false)
 		row.realm:SetTextColor(unpack(C.muted))
-		row.profs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		row.profs:SetPoint("LEFT", 186, 0)
-		row.profs:SetWidth(cardW - 186 - 112)
-		row.profs:SetJustifyH("LEFT")
-		row.seen = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		row.seen:SetPoint("RIGHT", -40, 0)
-		row.seen:SetWidth(68)
-		row.seen:SetJustifyH("RIGHT")
+		row.profs = Text("LEFT", 186, 0, cardW - 186 - 112) -- wraps, the row grows
+		row.seen = Text("RIGHT", -40, 0, 68)
 		row.seen:SetTextColor(unpack(C.muted))
 		row.del = CreateFrame("Button", nil, row, "BackdropTemplate")
 		row.del:SetSize(24, 24)

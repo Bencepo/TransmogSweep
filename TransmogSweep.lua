@@ -1637,6 +1637,13 @@ function Sets.Stem(name, slot)
 	return key, name:sub(a, b):match("^%s*(.-)%s*$")
 end
 
+-- db.setLooks: itemID -> "source:look" (look 0: none).
+function Sets.KeepLook(itemID, source, visual) db.setLooks[itemID] = source .. ":" .. (visual or 0) end
+function Sets.KnownLook(itemID)
+	local source, visual = (db.setLooks[itemID] or ""):match("^(%d+):(%d+)$")
+	return tonumber(source), visual ~= "0" and tonumber(visual) or nil
+end
+
 -- An armour item for the sets: slot and armour type from the item itself (no loading needed).
 -- true when it is new. cached: from db.setLooks (Sets.Restore), a missing name is not asked for again.
 function Sets.AddItem(itemID, source, visual, cached)
@@ -1654,7 +1661,7 @@ function Sets.AddItem(itemID, source, visual, cached)
 	end
 	Sets.coll[itemID] = { itemID = itemID, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
 	-- kept for Sets.Direct: the game names no look for the plain ID of many random suffix items
-	if source and not cached then db.setLooks[itemID] = source .. ":" .. (visual or 0) end
+	if source and not cached then Sets.KeepLook(itemID, source, visual) end
 	local ld = Sets.load
 	ld.total = ld.total + 1
 	if cached then
@@ -1741,9 +1748,7 @@ end
 function Sets.Restore(first, last)
 	local ids = Sets.load.visuals
 	for i = first, last do
-		local source, visual = (db.setLooks[ids[i]] or ""):match("^(%d+):(%d+)$")
-		source, visual = tonumber(source), tonumber(visual)
-		if visual == 0 then visual = nil end
+		local source, visual = Sets.KnownLook(ids[i])
 		if source then Sets.AddItem(ids[i], source, visual, true) end
 	end
 end
@@ -3121,7 +3126,6 @@ local function Purchased(auctionID)
 	local e = buy.e
 	-- one copy is for one character: this one if it needs it, else the first of the list (who can
 	-- learn it now comes first). The next scan lists it again for the others who still need it.
-	local mail
 	local who = e.kind == "recipe" and ns.AltView.On() and ns.AltView.of[e]
 	local to = who and who.lacking[1]
 	for _, c in ipairs(who and who.lacking or {}) do
@@ -3129,9 +3133,8 @@ local function Purchased(auctionID)
 	end
 	db.bought[to and (e.source .. "@" .. to.key) or BoughtKey(e)] = time()
 	if e.visual then db.bought["v" .. e.visual] = time() end
-	if to and not to.current then mail = to.name end
-	if mail then
-		Print(L["Bought %s for %s. Mail it to %s."]:format(buy.link, Money(buy.price), mail))
+	if to and not to.current then
+		Print(L["Bought %s for %s. Mail it to %s."]:format(buy.link, Money(buy.price), to.name))
 	elseif e.kind == "recipe" then
 		Print(L["Bought %s for %s. Use it to learn the recipe."]:format(buy.link, Money(buy.price)))
 	elseif e.kind == "pet" then
@@ -3426,6 +3429,16 @@ local function ShowSlotMenu(owner)
 end
 
 -- Switch between the appearance list and the recipe list. Each keeps its own scan.
+-- After the list changed to another kind or other characters: nothing selected, no purchase open.
+function ns.ResetList()
+	wipe(buy)
+	SyncTicker()
+	selected = nil
+	if mode == "recipe" and db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
+	SetStatus("")
+	Changed()
+end
+
 local function SetMode(m)
 	if m == mode or scan.active or buy.state == "buying" then return end
 	asyncVerify.Cancel()
@@ -3433,13 +3446,8 @@ local function SetMode(m)
 	store[mode].items, store[mode].listed, store[mode].dataAt = items, listed, dataAt
 	mode, db.mode = m, m
 	items, listed, dataAt = store[m].items, store[m].listed, store[m].dataAt
-	wipe(buy)
-	SyncTicker()
-	selected = nil
 	profCache = nil
-	if m == "recipe" and db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
-	SetStatus("")
-	Changed()
+	ns.ResetList()
 	ns.VF.Check()
 end
 
@@ -3449,12 +3457,7 @@ function ns.SetRecipeAlts(alts)
 	if scan.active or buy.state == "buying" or (db.recipeAlts == true) == alts then return end
 	db.recipeAlts = alts
 	asyncVerify.Cancel()
-	wipe(buy)
-	SyncTicker()
-	selected = nil
-	if db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
-	SetStatus("")
-	Changed()
+	ns.ResetList()
 	local info = mode == "recipe" and dataAt and ns.AltView.NotScanned(store.recipe.subs) and ns.VF.Info()
 	-- never prices older than the list's own
 	if info and (store.recipe.src == "vf" or dataAt <= info.time) then
@@ -4067,6 +4070,11 @@ local COLUMNS = {
 	{ "slot", L["Slot"], 90, 100, "LEFT", 70 },
 }
 
+-- recipes: the type column holds only the skill, vendor prices are small; the names get the room
+ns.RECIPE_WIDTHS = { type = 40, vendor = 72 }
+-- recipes for all characters: narrower columns, "For" (centred) in the level column's place
+ns.ALT_WIDTHS = { level = 112, slot = 88, price = 100, count = 56 }
+
 -- Places the columns from the right; the vendor (setting) and disenchant columns are optional.
 local function ApplyColumns()
 	if not ui or not ui.rows then return end
@@ -4078,12 +4086,9 @@ local function ApplyColumns()
 		local key = c[1]
 		local w = (vendor and de and c[6]) or ((vendor or de) and c[3]) or c[4]
 		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
-		-- recipes for all characters: narrower columns, "For" (centred) in the level column's place
-		if alts and w > 0 then
-			w = key == "level" and 112 or key == "slot" and 88 or key == "price" and 100 or key == "count" and 56 or w
+		if mode == "recipe" and w > 0 then
+			w = ns.RECIPE_WIDTHS[key] or (alts and ns.ALT_WIDTHS[key]) or w
 		end
-		-- recipes: the type column holds only the skill, vendor prices are small; the names get the room
-		if mode == "recipe" and w > 0 then w = key == "type" and 40 or key == "vendor" and 72 or w end
 		if key == "level" then ui.forRight = x + 18 end
 		local shown = w > 0
 		local h = ui.headers[key]
@@ -4989,7 +4994,8 @@ function Sets.CheckOne(set)
 	db.setsDone[key] = time()
 	local item = Sets.LearnedPiece(set)
 	if item then
-		Sets.toasted[key] = true Sets.Announce(set, n, type(item) == "number" and item or nil)
+		Sets.toasted[key] = true
+		Sets.Announce(set, n, type(item) == "number" and item or nil)
 	end
 end
 
@@ -5163,9 +5169,7 @@ function Sets.Entry(id)
 	if classID ~= 4 or not slot then return nil end
 	local sub = slot == "back" and "back" or (subID and subID >= 1 and subID <= 4 and subID) or nil
 	if not sub then return nil end
-	local source, visual = (db.setLooks[id] or ""):match("^(%d+):(%d+)$")
-	source, visual = tonumber(source), tonumber(visual)
-	if visual == 0 then visual = nil end
+	local source, visual = Sets.KnownLook(id)
 	if not source then
 		local ok, v, src = pcall(TC.GetItemInfo, id)
 		if not ok or not src then return nil end
@@ -5224,7 +5228,7 @@ function Sets.Direct(source)
 	end
 	local visual = si.visualID or Sets.fresh[source] or nil
 	-- the learned item may be missing from the cache: its look comes from the event
-	if not db.setLooks[si.itemID] then db.setLooks[si.itemID] = source .. ":" .. (visual or 0) end
+	if not db.setLooks[si.itemID] then Sets.KeepLook(si.itemID, source, visual) end
 	local seen = {}
 	local done = Sets.DirectItem(source, si.itemID, seen)
 	local okA, list = false, nil
