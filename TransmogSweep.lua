@@ -3515,6 +3515,7 @@ local HEADS = {
 -- One row of the Sets view: a set (chevron, name, collected, missing, cost) or one of its pieces.
 function Sets.DrawRow(row, x)
 	local art = "Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\"
+	row:Show() -- before ns.FitLine: a hidden row may have no width yet
 	row.vendor:SetText("")
 	row.level:SetText("")
 	if x.kind == "set" then
@@ -3556,7 +3557,6 @@ function Sets.DrawRow(row, x)
 		row.price:SetText(offer and Money(offer.price) or "")
 		row.sel:SetShown(offer ~= nil and offer == selected)
 	end
-	row:Show()
 end
 
 -- The item's name in its quality colour, for a row or a tile.
@@ -3587,6 +3587,7 @@ local function RedrawRows()
 		if e and Sets.on then
 			Sets.DrawRow(row, e)
 		elseif e then
+			row:Show() -- before ns.FitLine: a hidden row may have no width yet
 			row.icon:SetTexture(e.icon)
 			ns.SetName(row.name, e)
 			ns.FitLine(row.name)
@@ -3614,7 +3615,6 @@ local function RedrawRows()
 				row.vendor:SetText("")
 			end
 			row.sel:SetShown(e == selected)
-			row:Show()
 		else
 			row:Hide()
 		end
