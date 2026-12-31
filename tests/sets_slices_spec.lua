@@ -86,7 +86,7 @@ load("Libs/LibStub/LibStub.lua")
 load("Libs/BencepoUI/BencepoUI.lua", "TransmogSweep", {})
 env.TransmogSweepDB = { setToast = true, setItems = setItems, setLooks = setLooks, setsReadAt = os.time(), setsBuild = "1.0.7" }
 local ns = {}
-for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "AltRecipes.lua", "AltView.lua", FILE }) do
+for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "LookText.lua", "AltRecipes.lua", "AltView.lua", FILE }) do
 	load(file, "TransmogSweep", ns)
 end
 local db = env.TransmogSweepDB

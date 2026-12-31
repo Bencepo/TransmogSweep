@@ -1147,7 +1147,7 @@ end
 local SortView
 do
 	local SORT_FIELDS = {
-		name = function(e) return e.nameLower or (e.name or ""):lower() end,
+		name = function(e) return e.nameLower or ns.Lower(e.name or "") end,
 		slot = function(e) return e.inv or e.profName or e.petKind or "" end,
 		type = function(e)
 			if e.kind == "recipe" then return e.rs and e.rs.skill or 0 end
@@ -1227,34 +1227,11 @@ for _, c in ipairs(COLORS) do
 		COLORS_BY_KEY[c[1]] = padded
 	end
 end
-local lookNames = {} -- look -> normalized " word1 word2 " of all items sharing the look
-
-local function LookText(e)
-	local key = e.visual or e.source
-	local t = lookNames[key]
-	if t then return t end
-	local parts = { e.nameLower or (e.name or ""):lower() }
-	if e.visual then
-		local ok, sources = pcall(TC.GetAllAppearanceSources, e.visual)
-		if ok and type(sources) == "table" then
-			for i, src in ipairs(sources) do
-				if i > 30 then break end
-				local ok2, info = pcall(TC.GetSourceInfo, src)
-				if ok2 and type(info) == "table" and info.name then parts[#parts + 1] = info.name:lower() end
-			end
-		end
-	end
-	-- outside English only punctuation goes: %a would cut letters like umlauts out of the names
-	t = " " .. tconcat(parts, " "):gsub(ns.english and "[^%a]" or "%p", " ") .. " "
-	lookNames[key] = t
-	return t
-end
-
 -- the words are English: off on other clients (db.color is left as it is)
 local function ColorFits(e)
 	local words = ns.english and db.color and COLORS_BY_KEY[db.color]
 	if not words then return true end
-	local text = LookText(e)
+	local text = ns.Looks.Text(e)
 	for i = 1, #words do
 		if text:find(words[i], 1, true) then return true end
 	end
@@ -1374,9 +1351,18 @@ function asyncVerify.Start()
 	C_Timer.After(delay, asyncVerify.Tick)
 end
 
+-- The names behind the looks (LookText.lua) are read while this list shows.
+function ns.Looks.Wanted()
+	return ahOpen and not scan.active and mode == "mog" and not Sets.on and ui ~= nil and ui:IsShown()
+end
+function ns.Looks.Done()
+	dirty = true
+	if not buy.state and Redraw then Redraw() end
+end
+
 local function BuildRecipeView(queue)
 	local mine = MyProfessions()
-	local search = (db.search or ""):lower()
+	local search = ns.Lower(db.search or "")
 	local maxPrice = (db.maxGold or 0) * 10000
 	local knownCache = RecipeKnownCache()
 	local failed = asyncVerify.failed
@@ -1393,7 +1379,7 @@ local function BuildRecipeView(queue)
 			and (maxPrice <= 0 or e.price <= maxPrice)
 			and not db.hidden[HideKey(e)]
 			and (alts or not knownCache[e.id])
-			and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true))
+			and (search == "" or (e.nameLower or ns.Lower(e.name or "")):find(search, 1, true))
 			and (alts or not Bought(e)) then
 			e.profName = prof and prof.name or ns.AltView.ProfName(e.sub)
 			local rs = e.rs
@@ -1415,7 +1401,7 @@ local function BuildRecipeView(queue)
 end
 
 function Pet.BuildView(queue)
-	local search = (db.search or ""):lower()
+	local search = ns.Lower(db.search or "")
 	local maxPrice = (db.maxGold or 0) * 10000
 	local failed = asyncVerify.failed
 	for _, e in pairs(items) do
@@ -1423,7 +1409,7 @@ function Pet.BuildView(queue)
 			and (db.petKind == "all" or db.petKind == e.petKind)
 			and (maxPrice <= 0 or e.price <= maxPrice)
 			and not db.hidden[HideKey(e)]
-			and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true))
+			and (search == "" or (e.nameLower or ns.Lower(e.name or "")):find(search, 1, true))
 			and not Bought(e) then
 			if e.ps == nil then
 				if queue and (failed[e.id] or 0) < 3 then queue[#queue + 1] = e end
@@ -2074,7 +2060,7 @@ end
 -- To complete: a set with nothing on sale has no cost and goes last either way (math.huge).
 function Sets.SortValue(x, key)
 	if key == "price" then return x.cost > 0 and x.cost or math.huge end
-	if key == "name" then return (x.set.name or ""):lower() end
+	if key == "name" then return ns.Lower(x.set.name or "") end
 	if key == "slot" then return x.total > 0 and x.have / x.total or 0 end
 	if key == "type" then return x.onAH end
 	return x.missing
@@ -2102,14 +2088,14 @@ end
 -- The view of the sets: one row per set, its pieces under it when opened.
 -- Sets.stats: what the last build saw and why sets were left out (/ts sets prints it).
 function Sets.Filter(sets, stats)
-	local search = (db.search or ""):lower()
+	local search = ns.Lower(db.search or "")
 	local maxPrice = (db.maxGold or 0) * 10000
 	local shown = Sets.shown
 	wipe(shown)
 	for _, set in ipairs(sets) do
 		if not (db.setsAllClasses or Sets.ForMyClass(set)) then
 			stats.class = stats.class + 1
-		elseif search ~= "" and not ((set.name or "") .. " " .. (set.label or "")):lower():find(search, 1, true) then
+		elseif search ~= "" and not ns.Lower((set.name or "") .. " " .. (set.label or "")):find(search, 1, true) then
 			stats.filter = stats.filter + 1
 		else
 			local sum = Sets.Summary(set)
@@ -2256,7 +2242,7 @@ local function BuildView()
 		return
 	end
 	local level = UnitLevel("player") or 0
-	local search = (db.search or ""):lower()
+	local search = ns.Lower(db.search or "")
 	local searchDeep = #search >= 2
 	local maxPrice = (db.maxGold or 0) * 10000
 	local maxNet = type(db.maxNet) == "number" and db.maxNet or nil
@@ -2280,8 +2266,8 @@ local function BuildView()
 				end
 				-- unique: the look is missing; completionist: this item's own source
 				if (db.unique and LookMissing(e) or not db.unique and SourceMissing(e))
-					and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true)
-						or (searchDeep and LookText(e):find(search, 1, true)))
+					and (search == "" or (e.nameLower or ns.Lower(e.name or "")):find(search, 1, true)
+						or (searchDeep and ns.Looks.Text(e):find(search, 1, true)))
 					and ColorFits(e) then
 					if db.unique then
 						sameLook[hk] = (sameLook[hk] or 0) + 1
@@ -2304,6 +2290,7 @@ local function BuildView()
 	SortView()
 	dirty = false
 	if queue and queue[1] then asyncVerify.Start() end
+	ns.Looks.Start()
 end
 
 local function Changed()
@@ -2407,7 +2394,7 @@ local function RecordPerItem(result)
 		end
 		itemName = itemName or name
 		e = { kind = petKind and "pet" or "recipe", petKind = petKind, species = species, source = id, id = key.itemID, key = key, link = link,
-			name = itemName, nameLower = itemName and itemName:lower() or "",
+			name = itemName, nameLower = itemName and ns.Lower(itemName) or "",
 			icon = info.iconFileID or tex or icon, quality = q or info.quality, subName = petKind and subName or nil,
 			class = classID, sub = subID, req = req or 0, price = price, vendor = sell or 0, n = 0 }
 		scan.items[id] = e
@@ -2448,7 +2435,7 @@ local function Record(result)
 	if not e then
 		local itemName = info.itemName or (result.link or link):match("%[(.-)%]")
 		e = { source = source, visual = visual, id = key.itemID, key = key, link = link,
-			name = itemName, nameLower = itemName and itemName:lower() or "",
+			name = itemName, nameLower = itemName and ns.Lower(itemName) or "",
 			icon = info.iconFileID or tex or icon,
 			quality = q or info.quality, inv = inv, class = classID, sub = subID, subName = subName,
 			req = req, price = price, vendor = sell or 0, n = 0, api = can == "api" or nil, suffixLink = suffixLink }
@@ -5998,7 +5985,7 @@ function handlers.ADDON_LOADED(name)
 		store.mog.src = last.src
 		for _, e in pairs(items) do
 			e.pending = nil
-			e.nameLower = e.nameLower or (e.name or ""):lower()
+			e.nameLower = ns.english and e.nameLower or ns.Lower(e.name or "")
 		end
 	else
 		db.last = nil
@@ -6009,7 +5996,7 @@ function handlers.ADDON_LOADED(name)
 	if lr and lr.v == 1 and lr.items and lr.char == CharKey() and now - (lr.at or 0) < KEEP_SCAN then
 		for _, e in pairs(lr.items) do
 			e.pending, e.rs = nil, nil -- asked again: skill may have changed
-			e.nameLower = e.nameLower or (e.name or ""):lower()
+			e.nameLower = ns.english and e.nameLower or ns.Lower(e.name or "")
 		end
 		store.recipe.items, store.recipe.listed, store.recipe.dataAt = lr.items, lr.listed or 0, lr.at
 		store.recipe.src, store.recipe.subs = lr.src, lr.subs
@@ -6021,7 +6008,7 @@ function handlers.ADDON_LOADED(name)
 	if lp and lp.v == 1 and lp.items and now - (lp.at or 0) < KEEP_SCAN then
 		for _, e in pairs(lp.items) do
 			e.pending, e.ps = nil, nil -- asked again: something may have been learned
-			e.nameLower = e.nameLower or (e.name or ""):lower()
+			e.nameLower = ns.english and e.nameLower or ns.Lower(e.name or "")
 		end
 		store.pet.items, store.pet.listed, store.pet.dataAt = lp.items, lp.listed or 0, lp.at
 		store.pet.src = lp.src

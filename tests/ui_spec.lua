@@ -240,7 +240,7 @@ local function run(locale)
 	}
 
 	local ns = {}
-	for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "AltRecipes.lua", "AltView.lua",
+	for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "LookText.lua", "AltRecipes.lua", "AltView.lua",
 		"TransmogSweep.lua" }) do
 		load(file, "TransmogSweep", ns)
 	end
