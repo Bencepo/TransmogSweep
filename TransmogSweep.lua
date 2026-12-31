@@ -1351,15 +1351,6 @@ function asyncVerify.Start()
 	C_Timer.After(delay, asyncVerify.Tick)
 end
 
--- The names behind the looks (LookText.lua) are read while this list shows.
-function ns.Looks.Wanted()
-	return ahOpen and not scan.active and mode == "mog" and not Sets.on and ui ~= nil and ui:IsShown()
-end
-function ns.Looks.Done()
-	dirty = true
-	if not buy.state and Redraw then Redraw() end
-end
-
 local function BuildRecipeView(queue)
 	local mine = MyProfessions()
 	local search = ns.Lower(db.search or "")
@@ -2291,6 +2282,15 @@ local function BuildView()
 	dirty = false
 	if queue and queue[1] then asyncVerify.Start() end
 	ns.Looks.Start()
+end
+
+-- The names behind the looks (LookText.lua) are read while this list shows.
+function ns.Looks.Wanted()
+	return ahOpen and not scan.active and mode == "mog" and not Sets.on and ui ~= nil and ui:IsShown()
+end
+function ns.Looks.Done()
+	dirty = true
+	if not buy.state and Redraw then Redraw() end
 end
 
 local function Changed()
