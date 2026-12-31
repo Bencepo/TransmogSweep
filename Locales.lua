@@ -14,3 +14,10 @@ ns.L = L
 -- English client; everything else goes by IDs or the game's own texts.
 local locale = GetLocale and GetLocale() or "enUS"
 ns.english = locale == "enUS" or locale == "enGB"
+
+-- Russian clients' fonts can lack the middle dot (it shows as a box): a hyphen there instead,
+-- between joined texts (ns.sep) and inside the English ones.
+ns.sep = locale == "ruRU" and " - " or " · "
+if locale == "ruRU" then
+	getmetatable(L).__index = function(_, key) return (key:gsub("·", "-")) end
+end

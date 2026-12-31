@@ -436,7 +436,7 @@ local function Professions(c)
 		local p = c.profs[sub]
 		if p then parts[#parts + 1] = V.ProfName(sub) .. " " .. (p[1] or 0) end
 	end
-	return parts[1] and table.concat(parts, " · ") or L["No profession with recipes"]
+	return parts[1] and table.concat(parts, ns.sep) or L["No profession with recipes"]
 end
 
 -- The question before a character is forgotten.
@@ -540,7 +540,7 @@ function V.Settings(w, width)
 			local faction = c.faction and (Global("FACTION_" .. c.faction:upper()) or c.faction)
 			-- the game can give no realm name
 			local realm = c.realm or ""
-			row.realm:SetText(realm .. (faction and ((realm ~= "" and " · " or "") .. faction) or ""))
+			row.realm:SetText(realm .. (faction and ((realm ~= "" and ns.sep or "") .. faction) or ""))
 			ns.FitLine(row.realm)
 			local text = Professions(c)
 			row.profs:SetText(text or L["Professions not read yet"])

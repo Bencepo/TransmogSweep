@@ -17,6 +17,7 @@ ns.WhatsNew = {
 	{ 1, "Sets: pieces with rarer names (Eyepatch, Pads, Woolies, Surcoat, Coronet and others) now belong to their set, so a set only counts as complete with them." },
 	{ 1, "Scan: the tooltip names what each list reads and how long it takes." },
 	{ 1, "Auction house tabs: long names are no longer cut (\"TransmogSwe...\")." },
+	{ 1, "Russian client: the dot between texts no longer shows as a box." },
 	{ 1, "Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once." },
 	{ "h", "Version 2.0.1" },
 	{ 1, "Long set and item names are no longer cut off in the list." },
@@ -47,4 +48,4 @@ ns.WhatsNew = {
 	{ 1, "A failed search of another addon no longer ends a TransmogSweep scan." },
 	{ 1, "Unique appearances show the same item each time." },
 }
-ns.WhatsNewSum = "ac83c2ce"
+ns.WhatsNewSum = "18d3da11"

@@ -2838,7 +2838,7 @@ end
 
 -- The source of the list shown, for the info line
 function ns.VF.SourceText()
-	return " · " .. (store[mode].src == "vf" and L["VendorFloor scan"] or L["own scan"])
+	return ns.sep .. (store[mode].src == "vf" and L["VendorFloor scan"] or L["own scan"])
 end
 
 -- Does VendorFloor's scan belong to list m? The same item classes our own browse search asks for.
@@ -3508,7 +3508,7 @@ local function Diagnose(e)
 		end
 		return #parts > 0 and tconcat(parts, " | ") or "nil"
 	end
-	add("TransmogSweep %s  ·  %s", VERSION, (GetLocale and GetLocale()) or "?")
+	add("TransmogSweep %s %s%s", VERSION, ns.sep, (GetLocale and GetLocale()) or "?")
 	add("item %s  %s", tostring(e.id), tostring(e.name))
 	if e.kind == "pet" then
 		add("kind=%s class=%s sub=%s", tostring(e.petKind), tostring(e.class), tostring(e.sub))
@@ -3872,13 +3872,13 @@ local function RedrawChrome()
 		-- data is in the Sets button's tooltip
 		ui.info:SetText(L["%d sets · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
 			.. ns.VF.SourceText()
-			.. (Sets.Loading() and (" · |cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
-				or Sets.partial and (" · |cffff8040" .. L["no collection data"] .. "|r")
+			.. (Sets.Loading() and (ns.sep .. "|cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
+				or Sets.partial and (ns.sep .. "|cffff8040" .. L["no collection data"] .. "|r")
 				or ""))
 	elseif dataAt then
 		local missing = recipes and ns.AltView.NotScanned(store.recipe.subs)
 		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText()
-			.. (missing and (" · |cffff8040" .. L["Scan again for %s"]:format(missing) .. "|r") or ""))
+			.. (missing and (ns.sep .. "|cffff8040" .. L["Scan again for %s"]:format(missing) .. "|r") or ""))
 	else
 		ui.info:SetText("")
 	end

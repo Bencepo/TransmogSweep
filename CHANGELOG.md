@@ -17,6 +17,7 @@
 - Sets: pieces with rarer names (Eyepatch, Pads, Woolies, Surcoat, Coronet and others) now belong to their set, so a set only counts as complete with them.
 - Scan: the tooltip names what each list reads and how long it takes.
 - Auction house tabs: long names are no longer cut ("TransmogSwe...").
+- Russian client: the dot between texts no longer shows as a box.
 - Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once.
 
 ## 2.0.1
