@@ -234,13 +234,16 @@ local function run(locale)
 			["Mirko-Gehennas"] = char("PRIEST", "Alliance", { [2] = { 80, 150 }, [4] = { 200, 225 } }),
 			["Tavi-Gehennas"] = char("ROGUE", "Horde", { [2] = { 300, 300 } }),
 		} },
+		last = { v = 2, at = os.time(), listed = 1, items = { [7001] = { source = 7001, visual = 6001, id = 501, key = { itemID = 501 },
+			link = "[Plain Cap]", name = "Plain Cap", icon = 134400, quality = 2, class = 4, sub = 1, inv = "INVTYPE_HEAD", req = 0,
+			price = 100, vendor = 0, n = 1, tip = "missing" } } },
 		lastRecipe = { v = 1, at = os.time(), char = "Aria-Gehennas", listed = 2, src = "own", subs = { [2] = true },
 			items = { r1 = entry(1), r2 = entry(2) } },
 		setItems = { [999] = "0\tOld English Name" },
 	}
 
 	local ns = {}
-	for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "AltRecipes.lua", "AltView.lua",
+	for _, file in ipairs({ "Locales.lua", "Locales.deDE.lua", "WhatsNew.lua", "LookText.lua", "AltRecipes.lua", "AltView.lua",
 		"TransmogSweep.lua" }) do
 		load(file, "TransmogSweep", ns)
 	end
@@ -387,6 +390,18 @@ local function run(locale)
 	local english = locale == "enUS"
 	ui.modeMog.scripts.OnClick(ui.modeMog)
 	assert(ui.color.shown == english)
+	-- the search finds a look by another item that has it, a moment later (LookText.lua, #19)
+	local info = env.C_TransmogCollection.GetSourceInfo
+	env.C_TransmogCollection.GetSourceInfo = function(s) return { itemID = 1, name = "Zebra Cap", visualID = s - 1000, isCollected = false } end
+	db.classOnly, db.unique, db.search = false, false, "zebra"
+	ui.scripts.OnSizeChanged(ui)
+	ui.modePet.scripts.OnClick(ui.modePet)
+	ui.modeMog.scripts.OnClick(ui.modeMog)
+	assert(names() == "", names())
+	for _ = 1, 5 do flush() end
+	assert(names() == "7001", "found by the other item's name: " .. names())
+	db.search = ""
+	env.C_TransmogCollection.GetSourceInfo = info
 	db.color = "red"
 	ui.modeSet.scripts.OnClick(ui.modeSet)
 	for _ = 1, 20 do flush() end

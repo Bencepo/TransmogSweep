@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Search: no hitch on long lists any more. Matches by an item's own name show at once, matches by other items of the same look follow a moment later.
+- Search: a look whose item names loaded late is found, too, without a reload.
+- Search: upper and lower case no longer matter for Cyrillic and accented letters.
+
 ## 2.1.0
 
 - Recipes for your other characters: switch the Recipes list from "this character" to "all my characters" (same realm and faction). Dots in class colours show who can learn a recipe now or later, the tooltip has the details, and Start buying works as before.

@@ -2,6 +2,10 @@
 -- The "What's new" window of BencepoUI shows these lines once after an update.
 local _, ns = ...
 ns.WhatsNew = {
+	{ 1, "Search: no hitch on long lists any more. Matches by an item's own name show at once, matches by other items of the same look follow a moment later." },
+	{ 1, "Search: a look whose item names loaded late is found, too, without a reload." },
+	{ 1, "Search: upper and lower case no longer matter for Cyrillic and accented letters." },
+	{ "h", "Version 2.1.0" },
 	{ 1, "Recipes for your other characters: switch the Recipes list from \"this character\" to \"all my characters\" (same realm and faction). Dots in class colours show who can learn a recipe now or later, the tooltip has the details, and Start buying works as before." },
 	{ 1, "Settings > Characters: the characters TransmogSweep knows, their professions, and a button to forget one." },
 	{ 1, "Other languages than English: the colour filter and sets by name are off (they read English item names); the game's item sets work as before." },
@@ -20,4 +24,4 @@ ns.WhatsNew = {
 	{ 1, "Russian client: the dot between texts no longer shows as a box." },
 	{ 1, "Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once." },
 }
-ns.WhatsNewSum = "1a147791"
+ns.WhatsNewSum = "ae98e67a"
