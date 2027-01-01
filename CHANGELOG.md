@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.1.0
+
+- Recipes for your other characters: switch the Recipes list from "this character" to "all my characters" (same realm and faction). Dots in class colours show who can learn a recipe now or later, the tooltip has the details, and Start buying works as before.
+- Settings > Characters: the characters TransmogSweep knows, their professions, and a button to forget one.
+- Other languages than English: the colour filter and sets by name are off (they read English item names); the game's item sets work as before.
+- German translation: on a German client the addon speaks German.
+- The window can be resized: drag the grip at its bottom right (70 % to 160 %), double-click resets. The size is kept, and with VendorFloor installed both share one size.
+- Disenchant value: with VendorFloor installed, the Appearances list and Gallery show what disenchanting each item brings. A green arrow marks the ones that pay their price back: learn the look, disenchant, and it cost nothing. Sort by the column in the list. Settings > Auction house > Show disenchant value.
+- Gallery view: switching the vendor price column in the settings no longer puts column headers over the icons.
+- Hiding an item while it is being bought no longer loses the purchase (it is still confirmed and kept as bought).
+- List: the sort arrow stays on the header's line in narrow columns, and the auction house's money no longer shines through at the bottom left.
+- Set complete: the toast comes right after learning the last piece, also for gear with random suffixes ("of the Boar") and for looks learned through another item. Sets wrongly remembered as complete are corrected and no longer keep the toast away. After the update the collection is read once in the background.
+- Sets: the list is there about a second after a login or reload. The collection is only read again after a game update.
+- No more short freeze two seconds after the first look you learn in a session: the set list is built over several frames.
+- Sets: pieces with rarer names (Eyepatch, Pads, Woolies, Surcoat, Coronet and others) now belong to their set, so a set only counts as complete with them.
+- Scan: the tooltip names what each list reads and how long it takes.
+- Auction house tabs: long names are no longer cut ("TransmogSwe...").
+- Russian client: the dot between texts no longer shows as a box.
+- Settings window: Cancel in the colour picker no longer saves a colour, and imported looks keep working without a reload; the version shows only once.
+
 ## 2.0.1
 
 - Long set and item names are no longer cut off in the list.

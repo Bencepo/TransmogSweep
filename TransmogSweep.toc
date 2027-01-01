@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: TransmogSweep
 ## Notes: Every transmog appearance on the auction house you have not collected yet, cheapest first, as a tab in the auction house window. Also finds unlearned recipes for your professions. Buy them one after another with one button.
+## Notes-deDE: Alle noch nicht gesammelten Transmog-Vorlagen im Auktionshaus, die günstigsten zuerst, als Reiter im Auktionshausfenster. Findet auch ungelernte Rezepte für deine Berufe. Mit einem Knopf nacheinander kaufen.
 ## Author: Bencepo
 ## Version: @project-version@
 ## X-Website: https://bencepo.github.io/transmogsweep/
@@ -18,5 +19,9 @@ Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 Libs\BencepoUI\BencepoUI.lua
+Locales.lua
+Locales.deDE.lua
 WhatsNew.lua
+AltRecipes.lua
+AltView.lua
 TransmogSweep.lua

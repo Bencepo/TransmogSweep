@@ -9,7 +9,7 @@
 -- Every purchase needs a click of its own.
 
 local ADDON, ns = ...
-local L = setmetatable({}, { __index = function(_, key) return key end })
+local L = ns.L
 
 local AH = C_AuctionHouse
 local TC = C_TransmogCollection
@@ -53,7 +53,9 @@ local defaults = {
 	petKind = "all",     -- collectibles list: "all", "pet", "mount" or "toy"
 	recipeProf = "all",  -- recipe subclass shown, or "all" professions of the character
 	learnableOnly = true, -- recipes: only those the character can learn right now
+	recipeAlts = false,  -- recipes: for all my characters (AltView.lua), off: this character
 	showVendor = false,  -- vendor price column (off: of little use for most players)
+	showDE = true,       -- appearances: the disenchant value (needs VendorFloor's API)
 	gallery = true,      -- the list as a gallery of large icons (off: rows with columns)
 	maxNet = "off",      -- appearances: most an item may cost after selling it to a vendor (copper), "off": no limit
 	setsView = false,    -- the Sets view instead of the appearances (it uses the appearance scan)
@@ -89,7 +91,7 @@ local store = {
 	mog = { items = {}, listed = 0, saveKey = "last",
 		scanning = L["Scanning weapons and armor …"],
 		done = L["Scan done: %d uncollected appearances among %d items of gear."],
-		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes a few seconds."],
+		noScan = L["No scan yet. Click Scan: it reads weapons and armor only and takes about a minute."],
 		info = L["%d appearances listed · %d items of gear in the scan · scanned %s"] },
 	recipe = { items = {}, listed = 0, saveKey = "lastRecipe",
 		scanning = L["Scanning recipes …"],
@@ -517,6 +519,16 @@ do
 			AddProfessions(mine, byName, GetProfessions())
 		end
 		if not next(mine) and GetNumSkillLines and GetSkillLineInfo then
+			-- the skill line's name, by the profession's spell: the subclass name can differ from it
+			-- outside English
+			local spellName = (C_Spell and C_Spell.GetSpellName) or Global("GetSpellInfo")
+			if not ns.english and spellName then
+				for spell, sub in pairs({ [2108] = 1, [3908] = 2, [4036] = 3, [2018] = 4, [2550] = 5, [2259] = 6,
+					[3273] = 7, [7411] = 8, [7620] = 9 }) do
+					local name = spellName(spell)
+					if name then byName[name] = sub end
+				end
+			end
 			for i = 1, GetNumSkillLines() do
 				local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
 				local sub = name and not isHeader and byName[name]
@@ -524,6 +536,8 @@ do
 			end
 		end
 		profCache = mine
+		-- remembered for the other characters (AltRecipes.lua)
+		if db then pcall(ns.Alts.Snapshot, db, CharKey(), mine) end
 		return mine
 	end
 end
@@ -569,6 +583,12 @@ local function ParseRecipeLine(rawText, red, lineIdx, st)
 	elseif lineIdx > 1 and not text:find(LEVEL_PATTERN) then
 		local _, skill = text:match(SKILL_PATTERN)
 		if not skill and text:find(SKILL_PREFIX, 1, true) == 1 then skill = text:match("%((%d+)%)$") end
+		if not skill and not text:find("[,(]") then
+			-- specialisation or reputation: kept for other characters, whatever its colour here
+			for j = 1, #REQ_PATTERNS do
+				if text:find(REQ_PATTERNS[j]) then st.req = text end
+			end
+		end
 		if skill then
 			st.skill = tonumber(skill)
 			return red, nil -- the last one wins: the recipe's own
@@ -599,6 +619,7 @@ do
 		st = nil
 		if r == "loading" or not out then return nil end
 		out.canLearn = not skillRed and not otherRed
+		if db then pcall(ns.Alts.Checked, db, CharKey(), itemID, out.known) end
 		return out
 	end
 end
@@ -1132,16 +1153,32 @@ do
 			if e.kind == "recipe" then return e.rs and e.rs.skill or 0 end
 			return e.subName or ""
 		end,
-		level = function(e) return e.req or 0 end,
+		-- recipes for all characters show "For" here instead of the level
+		level = function(e)
+			if e.kind == "recipe" and ns.AltView.On() then return ns.AltView.SortValue(e) end
+			return e.req or 0
+		end,
 		count = function(e) return e.n or 0 end,
 		price = function(e) return e.price or 0 end,
 		vendor = function(e) return VendorOf(e) - (e.price or 0) end, -- profit when sold to a vendor
+		-- profit when disenchanted; without a value behind every other
+		de = function(e)
+			local v = ns.VF.sortValues[e]
+			if v == nil then
+				local value = ns.VF.DEValue(e)
+				v = value and value - (e.price or 0) or -math.huge
+				ns.VF.sortValues[e] = v
+			end
+			return v
+		end,
 	}
 	local sortGet = SORT_FIELDS.price
 	local sortDesc = false
 
 	local function CompareView(a, b)
 		local x, y = sortGet(a), sortGet(b)
+		-- no disenchant value (-math.huge): behind every other, ascending and descending
+		if x ~= y and (x == -math.huge or y == -math.huge) then return y == -math.huge end
 		if x == y then
 			-- a fixed order for ties (same price, same slot …): the list must not reshuffle
 			-- between two builds, or "the next row" changes under the cursor
@@ -1156,8 +1193,11 @@ do
 	SortView = function()
 		local s = db.sort
 		local sKey = s and s.key or (not s and "price")
-		sortGet = SORT_FIELDS[sKey] or SORT_FIELDS.price
 		sortDesc = (s and s.desc) and true or false
+		-- sorted by a column that is not there now (recipes, no VendorFloor): by price
+		if sKey == "de" and not ns.VF.DEOn() then sKey, sortDesc = "price", false end
+		sortGet = SORT_FIELDS[sKey] or SORT_FIELDS.price
+		if sKey == "de" then wipe(ns.VF.sortValues) end
 		tsort(view, CompareView)
 	end
 end
@@ -1204,13 +1244,15 @@ local function LookText(e)
 			end
 		end
 	end
-	t = " " .. tconcat(parts, " "):gsub("[^%a]", " ") .. " "
+	-- outside English only punctuation goes: %a would cut letters like umlauts out of the names
+	t = " " .. tconcat(parts, " "):gsub(ns.english and "[^%a]" or "%p", " ") .. " "
 	lookNames[key] = t
 	return t
 end
 
+-- the words are English: off on other clients (db.color is left as it is)
 local function ColorFits(e)
-	local words = db.color and COLORS_BY_KEY[db.color]
+	local words = ns.english and db.color and COLORS_BY_KEY[db.color]
 	if not words then return true end
 	local text = LookText(e)
 	for i = 1, #words do
@@ -1273,10 +1315,8 @@ function asyncVerify.Tick()
 				answered = rs and true or false
 				if rs then
 					e.rs = rs
-					if rs.known and knownCache then
-						knownCache[e.id] = true
-						items[e.source] = nil
-					end
+					-- kept in items: another character may still need it (the view leaves it out)
+					if rs.known and knownCache then knownCache[e.id] = true end
 				end
 			end
 		elseif e.tip == nil and not db.tipFallback then
@@ -1340,25 +1380,33 @@ local function BuildRecipeView(queue)
 	local maxPrice = (db.maxGold or 0) * 10000
 	local knownCache = RecipeKnownCache()
 	local failed = asyncVerify.failed
+	-- all my characters: listed while at least one of them still needs it
+	local alts = ns.AltView.On()
+	local subs = alts and ns.AltView.Subs() or mine
+	-- a profession that left the list (a character forgotten): all, as the button then says
+	local only = subs[db.recipeProf] and db.recipeProf or "all"
 	for _, e in pairs(items) do
 		local prof = mine[e.sub]
-		if prof and not e.pending
-			and (db.recipeProf == "all" or db.recipeProf == e.sub)
+		ns.AltView.of[e] = nil
+		if subs[e.sub] and not e.pending
+			and (only == "all" or only == e.sub)
 			and (maxPrice <= 0 or e.price <= maxPrice)
 			and not db.hidden[HideKey(e)]
-			and not knownCache[e.id]
+			and (alts or not knownCache[e.id])
 			and (search == "" or (e.nameLower or (e.name or ""):lower()):find(search, 1, true))
-			and not Bought(e) then
-			e.profName = prof.name
+			and (alts or not Bought(e)) then
+			e.profName = prof and prof.name or ns.AltView.ProfName(e.sub)
 			local rs = e.rs
 			if rs == nil then
 				if queue and (failed[e.id] or 0) < 3 then queue[#queue + 1] = e end
 			else
 				-- the tooltip's red colour, and the skill compared with your own rank
-				e.learnable = rs.canLearn and not (rs.skill and (prof.rank or 0) < rs.skill) or false
-				if rs.known then
-					knownCache[e.id] = true
-				elseif e.learnable or not db.learnableOnly then
+				e.learnable = prof ~= nil and rs.canLearn and not (rs.skill and (prof.rank or 0) < rs.skill) or false
+				if rs.known then knownCache[e.id] = true end
+				if alts then
+					local who = ns.AltView.Who(e)
+					if who.lacking[1] and (who.now[1] or not db.learnableOnly) then view[#view + 1] = e end
+				elseif not rs.known and (e.learnable or not db.learnableOnly) then
 					view[#view + 1] = e
 				end
 			end
@@ -1516,17 +1564,15 @@ Sets.SLOT = { INVTYPE_HEAD = "head", INVTYPE_SHOULDER = "shoulder", INVTYPE_CLOA
 Sets.ORDER = { head = 1, shoulder = 2, back = 3, chest = 4, wrist = 5, hands = 6, waist = 7, legs = 8, feet = 9 }
 Sets.TYPE = { "cloth", "leather", "mail", "plate" } -- armour subclass 1-4
 Sets.WORDS = {
-	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,"
-		.. "headband,headpiece,headdress,headguard,hat,skullcap,bandana,barbute",
-	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion",
-	back = "cloak,cape,drape,shroud,mantle",
-	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,"
-		.. "raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine",
-	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards",
-	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands",
-	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band",
-	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps",
-	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots",
+	head = "helm,helmet,greathelm,cap,hood,cowl,coif,crown,circlet,diadem,tiara,mask,facemask,faceguard,visor,headband,headpiece,headdress,headguard,hat,eyepatch,skullcap,bandana,barbute,coronet,cover,headwrap,headgear,turban,halo,wreath",
+	shoulder = "shoulders,shoulderpads,shoulder pads,shoulderguards,spaulders,pauldrons,mantle,amice,epaulets,monnion,pads",
+	back = "cloak,cape,drape,drapes,cover,shroud,mantle",
+	chest = "chestpiece,chestguard,chestplate,breastplate,tunic,vest,robe,robes,jerkin,hauberk,cuirass,harness,raiment,vestments,garb,jacket,doublet,coat,armor,chain mail,chainmail,mail,brigandine,wraps,wrap,surcoat,chain,blouse,gown,dress,rags",
+	wrist = "bracers,bracelets,bindings,wristguards,wristbands,wristwraps,cuffs,vambraces,armguards,armsplints,bands",
+	hands = "gloves,gauntlets,handguards,handwraps,grips,mitts,fists,hands,gauntlet,handgrips,wraps",
+	waist = "belt,girdle,cord,sash,waistband,waistguard,cinch,band,strap",
+	legs = "pants,leggings,legguards,legplates,greaves,breeches,britches,trousers,kilt,skirt,leg plates,legwraps,woolies,woollies,sarong,loincloth,pantaloons",
+	feet = "boots,sabatons,treads,sandals,shoes,slippers,footpads,footguards,footwraps,walkers,stompers,warboots,ankleguards,anklewraps,moccasins,hooves,wraps",
 }
 Sets.MATERIAL = { cloth = true, silk = true, leather = true, mail = true, chain = true, scale = true, plate = true }
 Sets.GENERIC = { heavy = true, light = true, fine = true, sturdy = true, rough = true, simple = true, thick = true,
@@ -1553,6 +1599,8 @@ end
 -- The name stem of an item: lower-case key and the stem as written; nil when the name has no slot
 -- word, or the stem is too short or only generic words ("Heavy", "Fine").
 function Sets.Stem(name, slot)
+	-- the slot words are English: no name sets on other clients (item sets go by their ID)
+	if not ns.english then return nil end
 	local low = name:lower()
 	local cut = #low
 	for _, s in ipairs(Sets.SUFFIX) do
@@ -1589,9 +1637,16 @@ function Sets.Stem(name, slot)
 	return key, name:sub(a, b):match("^%s*(.-)%s*$")
 end
 
+-- db.setLooks: itemID -> "source:look" (look 0: none).
+function Sets.KeepLook(itemID, source, visual) db.setLooks[itemID] = source .. ":" .. (visual or 0) end
+function Sets.KnownLook(itemID)
+	local source, visual = (db.setLooks[itemID] or ""):match("^(%d+):(%d+)$")
+	return tonumber(source), visual ~= "0" and tonumber(visual) or nil
+end
+
 -- An armour item for the sets: slot and armour type from the item itself (no loading needed).
--- true when it is new.
-function Sets.AddItem(itemID, source, visual)
+-- true when it is new. cached: from db.setLooks (Sets.Restore), a missing name is not asked for again.
+function Sets.AddItem(itemID, source, visual, cached)
 	if not itemID or Sets.coll[itemID] then return false end
 	local _, _, _, equip, _, classID, subID = GetItemInfoInstant(itemID)
 	local slot = Sets.SLOT[equip or ""]
@@ -1605,9 +1660,18 @@ function Sets.AddItem(itemID, source, visual)
 		return false
 	end
 	Sets.coll[itemID] = { itemID = itemID, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
+	-- kept for Sets.Direct: the game names no look for the plain ID of many random suffix items
+	if source and not cached then Sets.KeepLook(itemID, source, visual) end
 	local ld = Sets.load
 	ld.total = ld.total + 1
-	if not Sets.info[itemID] then ld.queue[#ld.queue + 1] = itemID end
+	if cached then
+		-- no name in the whole read: taken when the client has it by now, never requested
+		if not Sets.info[itemID] and C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(itemID) then
+			Sets.ReadItem(itemID)
+		end
+	elseif not Sets.info[itemID] then
+		ld.queue[#ld.queue + 1] = itemID
+	end
 	Sets.groupDirty = true
 	return true
 end
@@ -1645,23 +1709,52 @@ function Sets.ReadItem(itemID)
 		return false
 	end
 	local sid = (type(setID) == "number" and setID > 0) and setID or 0
-	db.setItems[itemID] = sid .. "\t" .. name
+	Sets.names[itemID] = sid .. "\t" .. name
 	Sets.info[itemID] = { sid, name }
 	Sets.groupDirty = true
 	return true
 end
 
--- The item names and set IDs of earlier sessions (db.setItems), read once per session.
+-- Item names are in the client's language: English clients keep theirs in db.setItems (mark of a
+-- whole read: db.setsReadAt), other languages in a table of their own, so neither overwrites the other.
+function Sets.UseCache()
+	if ns.english then
+		Sets.names, Sets.readKey = db.setItems, "setsReadAt"
+		return
+	end
+	local locale = GetLocale()
+	db.setItemsOther = type(db.setItemsOther) == "table" and db.setItemsOther or {}
+	db.setItemsOther[locale] = db.setItemsOther[locale] or {}
+	Sets.names, Sets.readKey = db.setItemsOther[locale], "setsReadAt_" .. locale
+end
+
+-- The item names and set IDs of earlier sessions (Sets.names), read once per session.
 function Sets.ReadCache()
 	if Sets.cacheRead then return end
 	Sets.cacheRead = true
-	for id, v in pairs(db.setItems) do
+	for id, v in pairs(Sets.names) do
 		local sid, name = v:match("^(%d+)\t(.*)$")
 		if sid then Sets.info[id] = { tonumber(sid), name } end
 	end
 end
 
--- Starts reading the collection once per session (the cache from earlier sessions first).
+-- The game's version and build: the caches hold for one build (db.setsBuild).
+function Sets.Build()
+	local version, build = GetBuildInfo()
+	return tostring(version) .. "." .. tostring(build)
+end
+
+-- A chunk of the set list from the caches (db.setItems, db.setLooks), ld.visuals holding the item IDs.
+function Sets.Restore(first, last)
+	local ids = Sets.load.visuals
+	for i = first, last do
+		local source, visual = Sets.KnownLook(ids[i])
+		if source then Sets.AddItem(ids[i], source, visual, true) end
+	end
+end
+
+-- Builds the set list once per session: from the caches after a whole read on this game build
+-- (db.setsReadAt; what is collected is always asked live), else by reading the collection.
 -- A client without the collection calls gets sets from the scanned items only (Sets.partial).
 function Sets.Load()
 	local ld = Sets.load
@@ -1669,6 +1762,14 @@ function Sets.Load()
 	if ld.state then return end
 	Sets.ReadCache()
 	wipe(ld.visuals)
+	if db[Sets.readKey] and next(db.setLooks) then
+		for id in pairs(db.setLooks) do ld.visuals[#ld.visuals + 1] = id end
+		Sets.partial, ld.cached = false, true
+		ld.state, ld.at, ld.vi = "walk", GetTime(), 0
+		Sets.Kick()
+		return
+	end
+	ld.cached = false
 	if TC.GetCategoryAppearances then
 		for _, cat in ipairs(Sets.CATS) do
 			local ok, list = pcall(TC.GetCategoryAppearances, cat)
@@ -1691,10 +1792,14 @@ function Sets.Step()
 	ld.ticking = false
 	-- a learned look waits for the list (no whole read yet for Sets.Direct): bigger chunks and shorter
 	-- retry waits, a few seconds in all
-	local hurry = next(Sets.fresh) ~= nil and not (db and db.setsReadAt)
+	local hurry = next(Sets.fresh) ~= nil and not (db and db[Sets.readKey])
 	if ld.state == "walk" then
-		local stop = min(ld.vi + (hurry and 400 or 50), #ld.visuals)
-		for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
+		local stop = min(ld.vi + (ld.cached and 1000 or hurry and 400 or 50), #ld.visuals)
+		if ld.cached then
+			Sets.Restore(ld.vi + 1, stop)
+		else
+			for i = ld.vi + 1, stop do Sets.AddVisual(ld.visuals[i]) end
+		end
 		ld.vi = stop
 		if stop >= #ld.visuals then ld.state = "items" end
 	elseif ld.qi < #ld.queue then
@@ -1715,14 +1820,16 @@ function Sets.Step()
 	if not busy then
 		ld.failed = #ld.retry
 		if ld.state ~= "none" then
+			if ld.state ~= "done" then
+				Sets.Trace(ld.cached and "list from the cache done" or "whole read done")
+				-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct),
+				-- and later sessions build the list from it (Sets.Load)
+				if not ld.cached then db[Sets.readKey] = time() end
+			end
 			ld.state = "done"
-			Sets.Trace("whole read done")
-			-- the cache holds a whole read now: a learned look can be judged from it (Sets.Direct)
-			db.setsReadAt = time()
 		end
 		-- the set list is complete now: sets already complete are marked, a learned piece toasts
-		Sets.Settle()
-		Sets.Learned()
+		if Sets.Settle() then Sets.Learned() end
 	end
 	-- the view follows every 2 s while reading, and once at the end
 	if not busy or GetTime() - (ld.shownAt or 0) > 2 then
@@ -1756,13 +1863,39 @@ function Sets.Progress()
 	return min(99, 50 + floor(ld.qi / max(1, #ld.queue) * 50))
 end
 
+-- Grouping and judging the whole list asks the game about thousands of looks (Dec 30, SpikeSpotter:
+-- 148 and 214 ms in one frame, two seconds after the first look learned in a session). In the
+-- background it runs as a coroutine (Sets.job), a few ms per frame: Sets.Breathe hands the frame back.
+Sets.BUDGET = 4 -- ms per frame
+function Sets.Breathe()
+	if Sets.stopAt and debugprofilestop() > Sets.stopAt then coroutine.yield() end
+end
+
+-- Goes on with the background run until stopAt (nil: to its end). true: nothing is left of it.
+function Sets.Run(stopAt)
+	local job = Sets.job
+	if not job then return true end
+	Sets.stopAt = stopAt
+	local ok, err = coroutine.resume(job)
+	Sets.stopAt = nil
+	if ok and coroutine.status(job) ~= "dead" then return false end
+	Sets.job = nil
+	if not ok then error(err, 0) end
+	return true
+end
+
 -- Item sets (by set ID) and name sets (by stem and armour type; a cloak of the same stem joins
 -- every armour type) from all items read so far.
 function Sets.Group()
 	Sets.groupDirty = false
 	local bySet, byStem, cloaks = {}, {}, {}
 	Sets.withSet = 0
-	for id, it in pairs(Sets.coll) do
+	-- the item IDs first: items may join while a background run waits for the next frame
+	local ids = {}
+	for id in pairs(Sets.coll) do ids[#ids + 1] = id end
+	for _, id in ipairs(ids) do
+		Sets.Breathe()
+		local it = Sets.coll[id]
 		local info = it and Sets.info[id]
 		if info then
 			local piece = { itemID = id, source = it.source, visual = it.visual, slot = it.slot, inv = it.inv, sub = it.sub }
@@ -1791,10 +1924,9 @@ function Sets.Group()
 			end
 		end
 	end
-	local itemSets, nameSets = Sets.itemSets, Sets.nameSets
-	wipe(itemSets)
-	wipe(nameSets)
+	local itemSets, nameSets = {}, {}
 	for sid, g in pairs(bySet) do
+		Sets.Breathe()
 		local pieces = Sets.Slot(g, true)
 		if pieces[2] then
 			local id = "i" .. sid
@@ -1808,6 +1940,7 @@ function Sets.Group()
 		end
 	end
 	for gk, g in pairs(byStem) do
+		Sets.Breathe()
 		if g.n >= Sets.MIN_SLOTS then
 			local all = {}
 			for _, list in pairs(g.slots) do
@@ -1824,6 +1957,7 @@ function Sets.Group()
 			nameSets[#nameSets + 1] = set
 		end
 	end
+	Sets.itemSets, Sets.nameSets = itemSets, nameSets
 	-- which sets hold which look, for the set complete toast; complete sets are only judged on the
 	-- whole list (a set still loading can look complete)
 	Sets.MapBuild()
@@ -2016,6 +2150,7 @@ function Sets.BuildView()
 		end
 	end
 	Sets.Kick()
+	Sets.Run() -- the view needs the list now: a background run is finished first
 	if Sets.groupDirty then Sets.Group() end
 	local list = Sets.combined
 	wipe(list)
@@ -2051,10 +2186,8 @@ function Sets.Debug()
 		if it and Sets.info[id] then read = read + 1 end
 	end
 	local coll = ld.state == "none" and "no collection data (scan only)" or Sets.Loading() and "reading"
-		or ("%d looks"):format(#ld.visuals)
-	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, "
-		.. "no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, "
-		.. "nothing on sale %d, search/max gold %d · scan %d items"):format(
+		or ld.cached and ("from the cache, %d items"):format(#ld.visuals) or ("%d looks"):format(#ld.visuals)
+	Print(("sets: GetAllSets %s (%d with pieces, %s) · collection: %s · armour items %d, names read %d, with a set ID %d, no data %d · item sets %d · name sets %d · shown %d · left out: other class %d, nothing missing %d, nothing on sale %d, search/max gold %d · scan %d items"):format(
 		st.api and tostring(st.api) or "n/a", st.apiPieces, st.apiUsed and "used" or "not used", coll, ld.total, read,
 		Sets.withSet, ld.failed, #Sets.itemSets, #Sets.nameSets, Sets.count,
 		st.class, st.complete, st.noAH, st.filter, n))
@@ -2201,7 +2334,7 @@ do
 		local classes = MOG_CLASSES
 		if scan.mode == "recipe" then
 			classes = {}
-			for sub in pairs(MyProfessions()) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
+			for sub in pairs(scan.subs) do classes[#classes + 1] = { classID = RECIPE_CLASS, subClassID = sub } end
 		elseif scan.mode == "pet" then
 			classes = {}
 			for sub in pairs(Pet.SUBS) do classes[#classes + 1] = { classID = Pet.MISC_CLASS, subClassID = sub } end
@@ -2255,7 +2388,7 @@ local function RecordPerItem(result)
 		petKind = Pet.KindOf(key.itemID, classID, subID)
 		if petKind == false then return false end -- tooltip still loading
 		if not petKind then return true end
-	elseif classID ~= RECIPE_CLASS or not MyProfessions()[subID] then
+	elseif classID ~= RECIPE_CLASS or not scan.subs[subID] then
 		return true
 	end
 	-- a result of VendorFloor's scan carries its link: no auction house item data needed
@@ -2348,7 +2481,8 @@ end
 local function SaveScan()
 	local src = store[mode].src
 	if mode == "recipe" then
-		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey(), src = src }
+		db.lastRecipe = { v = 1, at = dataAt, listed = listed, items = items, char = CharKey(), src = src,
+			subs = store.recipe.subs }
 	elseif mode == "pet" then
 		db.lastPet = { v = 1, at = dataAt, listed = listed, items = items, src = src }
 	else
@@ -2368,6 +2502,7 @@ local function FinishScan(failed)
 	end
 	items, listed, dataAt = scan.items, scan.listed, scan.at or time()
 	store[mode].src = scan.at and "vf" or "own"
+	store[mode].subs = scan.subs -- recipes: the professions this list was read for
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.verify = nil, nil, nil, nil, nil
 	SaveScan()
 	if buy.state then
@@ -2387,10 +2522,13 @@ end
 
 local function StartScan()
 	if not ahOpen or scan.active or buy.state == "buying" then return end
+	local subs
 	if mode == "recipe" then
 		profCache = nil
-		if not next(MyProfessions()) then
-			SetStatus(L["This character has no profession with recipes."])
+		subs = ns.AltView.Subs() -- this character's professions, or those of all characters listed
+		if not next(subs) then
+			SetStatus(ns.AltView.On() and L["None of your characters has a profession with recipes."]
+				or L["This character has no profession with recipes."])
 			return
 		end
 	end
@@ -2398,7 +2536,7 @@ local function StartScan()
 	wipe(asyncVerify.failed)
 	wipe(buy)
 	wipe(scan)
-	scan.active, scan.phase, scan.t, scan.mode = true, "send", GetTime(), mode
+	scan.active, scan.phase, scan.t, scan.mode, scan.subs = true, "send", GetTime(), mode, subs
 	scan.items, scan.pending, scan.scratch, scan.seen, scan.listed, scan.read = {}, {}, {}, {}, 0, 0
 	-- VendorFloor's full scan of this session is the base when there is one; the own browse
 	-- search is the fallback. A click on Scan when the list already shows that scan searches anew.
@@ -2516,6 +2654,7 @@ local function ScanTick(now)
 			end
 		end
 		items, listed, dataAt = scan.items, scan.listed, scan.at or time()
+		store[scan.mode].subs = scan.subs
 		scan.shownAt = now
 		dirty = true
 		if ui and ui:IsShown() and UpdateBuyButton then UpdateBuyButton() end
@@ -2552,13 +2691,11 @@ local function ScanTick(now)
 				if e.ps then scan.items[k] = nil end
 			end
 		elseif recipes then
-			-- the recipes found known join the character's cache; known ones leave the list
+			-- the recipes found known join the character's cache; the view leaves them out (they stay
+			-- in the items: another character may still need them)
 			local knownCache = RecipeKnownCache()
 			for _, e in ipairs(list) do
 				if e.rs and e.rs.known then knownCache[e.id] = true end
-			end
-			for k, e in pairs(scan.items) do
-				if knownCache[e.id] then scan.items[k] = nil end
 			end
 		else
 			-- no tooltip says "not collected" at all: the client shows no transmog lines
@@ -2606,6 +2743,43 @@ end
 -- Dec 25: every scan of a big auction house ended with a few such auctions, "complete" was false
 -- and the Appearances list never took the scan.
 ns.VF.MAX_MISSING = 0.02
+
+ns.VF.sortValues = {} -- entry -> disenchant profit, for one sort
+ns.VF.ICON = "|TInterface\\Icons\\INV_Enchant_Disenchant:12:12|t " -- marks the value on a gallery tile
+-- green arrow up (VendorFloor's mark for a gain): the library's chevron, flipped
+ns.VF.UP = "|TInterface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\chevron_down:12:12:0:0:32:32:0:32:32:0:108:197:140|t"
+
+-- Is the disenchant value shown? Appearances only (recipes and collectibles cannot be
+-- disenchanted), with the setting on and a VendorFloor that has the function.
+function ns.VF.DEOn()
+	if not db.showDE or mode ~= "mog" or Sets.on then return false end
+	local api = ns.VF.API()
+	return api ~= nil and type(api.GetDisenchantValue) == "function"
+end
+
+-- What disenchanting the entry's item brings, from VendorFloor; nil: nothing to show.
+function ns.VF.DEValue(e)
+	local api = ns.VF.API()
+	if not (api and api.GetDisenchantValue) then return nil end
+	local ok, v = pcall(api.GetDisenchantValue, e.suffixLink or e.link or e.id)
+	if ok and type(v) == "number" and v > 0 then return v end
+	return nil
+end
+
+-- The value in coins, with the arrow when it pays the price back (the look is then free).
+function ns.VF.DEText(e)
+	local v = ns.VF.DEValue(e)
+	if not v then return "" end
+	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
+	local text = UI and UI.Coins and UI:Coins(v) or tostring(v)
+	if e.price and v >= e.price then text = text .. " " .. ns.VF.UP end
+	return text
+end
+
+-- VendorFloor has new prices: the values on screen follow (the order stays until the next build).
+function ns.VF.OnPrices()
+	if ui and ui:IsShown() and ns.VF.DEOn() then Redraw() end
+end
 
 -- Why VendorFloor's scan can or cannot be used now (ns.VF.reason, /tsw debug vf), and whether.
 function ns.VF.Usable(info)
@@ -2664,12 +2838,12 @@ end
 
 -- The source of the list shown, for the info line
 function ns.VF.SourceText()
-	return " · " .. (store[mode].src == "vf" and L["VendorFloor scan"] or L["own scan"])
+	return ns.sep .. (store[mode].src == "vf" and L["VendorFloor scan"] or L["own scan"])
 end
 
 -- Does VendorFloor's scan belong to list m? The same item classes our own browse search asks for.
 function ns.VF.Wanted(m, classID, subID, profs)
-	if m == "recipe" then return classID == RECIPE_CLASS and profs[subID] ~= nil end
+	if m == "recipe" then return classID == RECIPE_CLASS and profs[subID] and true or false end
 	if m == "pet" then
 		return classID == ns.VF.BATTLE_PET
 			or (classID == Pet.MISC_CLASS and (Pet.SUBS[subID] ~= nil or Pet.TOY_SUBS[subID] ~= nil))
@@ -2683,7 +2857,7 @@ function ns.VF.Results(m)
 	local info, api = ns.VF.Info()
 	if not info or not api then return nil end
 	local out = {}
-	local profs = m == "recipe" and MyProfessions() or nil
+	local profs = m == "recipe" and ns.AltView.Subs() or nil
 	local ok = pcall(api.IterateScan, function(e)
 		if type(e) ~= "table" or type(e.itemID) ~= "number" or type(e.minBuyout) ~= "number" or e.minBuyout <= 0 then return end
 		local classID, subID = e.classID, e.subClassID
@@ -2758,6 +2932,7 @@ function ns.VF.Hook()
 	local api = ns.VF.API()
 	if not api or type(api.RegisterCallback) ~= "function" then return end
 	if pcall(api.RegisterCallback, ns.VF, "ScanDone", ns.VF.OnScanDone) then ns.VF.hooked = true end
+	pcall(api.RegisterCallback, ns.VF, "PricesUpdated", ns.VF.OnPrices)
 end
 
 ---------------------------------------------------------------------------
@@ -2949,9 +3124,18 @@ local function Purchased(auctionID)
 	Log("purchase completed %s (waiting for %s, state %s)", tostring(auctionID), tostring(buy.auctionID), tostring(buy.state))
 	if buy.state ~= "buying" or buy.auctionID ~= auctionID then return end
 	local e = buy.e
-	db.bought[BoughtKey(e)] = time()
+	-- one copy is for one character: this one if it needs it, else the first of the list (who can
+	-- learn it now comes first). The next scan lists it again for the others who still need it.
+	local who = e.kind == "recipe" and ns.AltView.On() and ns.AltView.of[e]
+	local to = who and who.lacking[1]
+	for _, c in ipairs(who and who.lacking or {}) do
+		if c.current then to = c end
+	end
+	db.bought[to and (e.source .. "@" .. to.key) or BoughtKey(e)] = time()
 	if e.visual then db.bought["v" .. e.visual] = time() end
-	if e.kind == "recipe" then
+	if to and not to.current then
+		Print(L["Bought %s for %s. Mail it to %s."]:format(buy.link, Money(buy.price), to.name))
+	elseif e.kind == "recipe" then
 		Print(L["Bought %s for %s. Use it to learn the recipe."]:format(buy.link, Money(buy.price)))
 	elseif e.kind == "pet" then
 		Print(L["Bought %s for %s. Use it to add it to your collection."]:format(buy.link, Money(buy.price)))
@@ -3132,6 +3316,12 @@ do
 	end
 end
 
+-- lists that hang on UIParent open as large as the window they belong to (the resize grip)
+function ns.WinScale()
+	local own, scale = ui and ui:GetEffectiveScale(), UIParent:GetEffectiveScale()
+	return own and scale and scale > 0 and own / scale or 1
+end
+
 local tabButton
 local function SizeTab()
 	if not tabButton or not PanelTemplates_TabResize then return end
@@ -3198,23 +3388,23 @@ local function ShowPick(owner, list, current, onPick)
 	for i = #list + 1, #pick.rows do pick.rows[i]:Hide() end
 	pick:SetSize(max(owner:GetWidth(), 170), #list * 20 + 8)
 	pick:ClearAllPoints()
+	pick:SetScale(ns.WinScale())
 	pick:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
 	pick:Show()
 end
 
 local function ProfList()
 	local list = { { "all", L["All my professions"] } }
-	local mine = MyProfessions()
+	local subs = ns.AltView.Subs()
 	for sub = 1, 11 do
-		if mine[sub] then list[#list + 1] = { sub, mine[sub].name } end
+		if subs[sub] then list[#list + 1] = { sub, ns.AltView.ProfName(sub) } end
 	end
 	return list
 end
 
 local function ProfName(key)
-	if key == "all" then return L["All my professions"] end
-	local p = MyProfessions()[key]
-	return (p and p.name) or L["All my professions"]
+	if key == "all" or not ns.AltView.Subs()[key] then return L["All my professions"] end
+	return ns.AltView.ProfName(key)
 end
 
 local function ShowSlotMenu(owner)
@@ -3239,6 +3429,16 @@ local function ShowSlotMenu(owner)
 end
 
 -- Switch between the appearance list and the recipe list. Each keeps its own scan.
+-- After the list changed to another kind or other characters: nothing selected, no purchase open.
+function ns.ResetList()
+	wipe(buy)
+	SyncTicker()
+	selected = nil
+	if mode == "recipe" and db.recipeProf ~= "all" and not ns.AltView.Subs()[db.recipeProf] then db.recipeProf = "all" end
+	SetStatus("")
+	Changed()
+end
+
 local function SetMode(m)
 	if m == mode or scan.active or buy.state == "buying" then return end
 	asyncVerify.Cancel()
@@ -3246,19 +3446,30 @@ local function SetMode(m)
 	store[mode].items, store[mode].listed, store[mode].dataAt = items, listed, dataAt
 	mode, db.mode = m, m
 	items, listed, dataAt = store[m].items, store[m].listed, store[m].dataAt
-	wipe(buy)
-	SyncTicker()
-	selected = nil
 	profCache = nil
-	if m == "recipe" and db.recipeProf ~= "all" and not MyProfessions()[db.recipeProf] then db.recipeProf = "all" end
-	SetStatus("")
-	Changed()
+	ns.ResetList()
 	ns.VF.Check()
+end
+
+-- Recipes: "this character" or "all my characters". A list that lacks a profession now wanted takes
+-- VendorFloor's scan when there is one (no queries), else the info line asks for a new scan.
+function ns.SetRecipeAlts(alts)
+	if scan.active or buy.state == "buying" or (db.recipeAlts == true) == alts then return end
+	db.recipeAlts = alts
+	asyncVerify.Cancel()
+	ns.ResetList()
+	local info = mode == "recipe" and dataAt and ns.AltView.NotScanned(store.recipe.subs) and ns.VF.Info()
+	-- never prices older than the list's own
+	if info and (store.recipe.src == "vf" or dataAt <= info.time) then
+		ns.VF.due = true
+		ns.VF.Rebuild()
+	end
 end
 
 local function HideAppearance(e)
 	db.hidden[HideKey(e)] = true
-	if selected == e then
+	-- a purchase under way stays: its confirmation still has to be taken
+	if selected == e and buy.state ~= "buying" then
 		selected = nil
 		wipe(buy)
 		SyncTicker()
@@ -3297,7 +3508,7 @@ local function Diagnose(e)
 		end
 		return #parts > 0 and tconcat(parts, " | ") or "nil"
 	end
-	add("TransmogSweep %s  ·  %s", VERSION, (GetLocale and GetLocale()) or "?")
+	add("TransmogSweep %s %s%s", VERSION, ns.sep, (GetLocale and GetLocale()) or "?")
 	add("item %s  %s", tostring(e.id), tostring(e.name))
 	if e.kind == "pet" then
 		add("kind=%s class=%s sub=%s", tostring(e.petKind), tostring(e.class), tostring(e.sub))
@@ -3441,7 +3652,8 @@ local function RowMenu(_, e)
 	rowMenu.title:SetText(e.name or "?")
 	for _, b in ipairs(rowMenu.buttons) do b:SetText(b.labels[e.kind == "recipe" and 2 or e.kind == "pet" and 3 or 1]) end
 	local x, y = GetCursorPosition()
-	local scale = UIParent:GetEffectiveScale()
+	rowMenu:SetScale(ns.WinScale())
+	local scale = rowMenu:GetEffectiveScale()
 	rowMenu:ClearAllPoints()
 	rowMenu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale - 10, y / scale + 10)
 	rowMenu:Show()
@@ -3506,10 +3718,11 @@ UpdateBuyButton = function()
 end
 
 local HEADS = {
-	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
-	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
-	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
-	set = { name = L["Set"], price = L["To complete"], vendor = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
+	mog = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Slot"] },
+	recipe = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Skill"], slot = L["Profession"] },
+	pet = { name = L["Item"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["Level"], type = L["Type"], slot = L["Kind"] },
+	alts = { name = L["Recipe"], price = L["Price"], vendor = L["Vendor"], de = L["Disenchant"], count = L["Auctions"], level = L["For"], type = L["Skill"], slot = L["Profession"] },
+	set = { name = L["Set"], price = L["To complete"], vendor = "", de = "", count = L["Missing"], level = "", type = L["Auction house"], slot = L["Collected"] },
 }
 
 -- One row of the Sets view: a set (chevron, name, collected, missing, cost) or one of its pieces.
@@ -3517,6 +3730,7 @@ function Sets.DrawRow(row, x)
 	local art = "Interface\\AddOns\\TransmogSweep\\Libs\\BencepoUI\\art\\"
 	row:Show() -- before ns.FitLine: a hidden row may have no width yet
 	row.vendor:SetText("")
+	row.de:SetText("")
 	row.level:SetText("")
 	if x.kind == "set" then
 		local first = x.rows[1] and x.rows[1].piece
@@ -3571,6 +3785,8 @@ function ns.SetName(fs, e)
 	if qc then fs:SetTextColor(qc.r, qc.g, qc.b) else fs:SetTextColor(1, 1, 1) end
 end
 
+ns.ROW_TEXTS = { "name", "price", "vendor", "de", "count", "type", "slot" }
+
 local function RedrawRows()
 	if not ui or not ui:IsShown() then return end
 	UpdateScroll()
@@ -3597,12 +3813,13 @@ local function RedrawRows()
 			elseif e.kind == "recipe" then
 				row.slot:SetText(e.profName or "")
 				local skill = e.rs and e.rs.skill
-				row.type:SetText(skill and (e.learnable and tostring(skill) or ("|cffff4040" .. skill .. "|r")) or "")
+				-- all my characters: the dots say who can learn it, the skill stays plain
+				row.type:SetText(skill and ((e.learnable or ui.altsOn) and tostring(skill) or ("|cffff4040" .. skill .. "|r")) or "")
 			else
 				row.slot:SetText(_G[e.inv] or "")
 				row.type:SetText(e.subName or "")
 			end
-			row.level:SetText((e.req or 0) > 1 and e.req or "")
+			row.level:SetText(not ui.altsOn and (e.req or 0) > 1 and e.req or "")
 			local count = tostring(e.n or 1)
 			if e.alts and e.alts > 0 then count = count .. " |cffa38fb8+" .. e.alts .. "|r" end
 			row.count:SetText(count)
@@ -3614,9 +3831,16 @@ local function RedrawRows()
 			else
 				row.vendor:SetText("")
 			end
+			row.de:SetText(ui.deOn and ns.VF.DEText(e) or "")
 			row.sel:SetShown(e == selected)
 		else
 			row:Hide()
+		end
+		ns.AltView.DrawCell(row, e and ui.altsOn and not Sets.on and ns.AltView.of[e] or nil, ui.forRight)
+		-- narrow columns (vendor and disenchant both on): a smaller font, never cut. Every row, the
+		-- Sets view too: a row reused from there must get its own size back.
+		if e then
+			for _, key in ipairs(ns.ROW_TEXTS) do ns.FitLine(row[key]) end
 		end
 	end
 end
@@ -3626,7 +3850,8 @@ local function RedrawChrome()
 	local sKey = s and s.key or (not s and "price")
 	local sDesc = s and s.desc
 	if Sets.on then sKey, sDesc = Sets.SortKey() end
-	local heads = HEADS[Sets.on and "set" or mode]
+	if sKey == "de" and not ui.deOn then sKey, sDesc = "price", false end
+	local heads = HEADS[Sets.on and "set" or ui.altsOn and "alts" or mode]
 	for key, h in pairs(ui.headers) do
 		h.text = heads[key] or h.text
 		h.label:SetTextColor(unpack(key == sKey and C.accent or C.gold))
@@ -3640,17 +3865,20 @@ local function RedrawChrome()
 	local recipes = mode == "recipe"
 	local pets = mode == "pet"
 	if not dataAt and not scan.active then
-		ui.info:SetText(store[mode].noScan)
+		ui.info:SetText(ui.altsOn and L["No scan yet. Click Scan: it reads the recipes of your characters' professions only and takes a few seconds."]
+			or store[mode].noScan)
 	elseif dataAt and Sets.on then
 		-- one line (the status line above it is the scan's): the long note on missing collection
 		-- data is in the Sets button's tooltip
 		ui.info:SetText(L["%d sets · %d items of gear in the scan · scanned %s"]:format(Sets.count, listed, Ago(dataAt))
 			.. ns.VF.SourceText()
-			.. (Sets.Loading() and (" · |cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
-				or Sets.partial and (" · |cffff8040" .. L["no collection data"] .. "|r")
+			.. (Sets.Loading() and (ns.sep .. "|cffa38fb8" .. L["reading the collection %d%%"]:format(Sets.Progress()) .. "|r")
+				or Sets.partial and (ns.sep .. "|cffff8040" .. L["no collection data"] .. "|r")
 				or ""))
 	elseif dataAt then
-		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText())
+		local missing = recipes and ns.AltView.NotScanned(store.recipe.subs)
+		ui.info:SetText(store[mode].info:format(#view, listed, Ago(dataAt)) .. ns.VF.SourceText()
+			.. (missing and (ns.sep .. "|cffff8040" .. L["Scan again for %s"]:format(missing) .. "|r") or ""))
 	else
 		ui.info:SetText("")
 	end
@@ -3680,9 +3908,11 @@ local function RedrawChrome()
 	local mog = mode == "mog" and not sets
 	ui.unique:SetShown(mog)
 	ui.class:SetShown(mog)
-	ui.color:SetShown(mog)
+	ui.color:SetShown(mog and ns.english)
 	ui.slot:SetShown(not sets)
 	ui.learnable:SetShown(recipes)
+	ui.altSwitch:SetShown(recipes)
+	ui.altSwitch:Sync(db.recipeAlts, not scan.active and buy.state ~= "buying")
 	ui.setAll:Sync()
 	ui.setNoAH:Sync()
 	ui.setAll:SetShown(sets)
@@ -3712,6 +3942,14 @@ end
 
 Redraw = function()
 	if not ui or not ui:IsShown() then return end
+	-- the disenchant column comes and goes with the list, the setting and VendorFloor
+	local de = ns.VF.DEOn()
+	-- and the "For" column with recipes for all characters
+	local alts = mode == "recipe" and ns.AltView.On()
+	if ui.deOn ~= de or ui.altsOn ~= alts then
+		ui.deOn, ui.altsOn = de, alts
+		if ui.tiles then ns.LayoutGallery() end
+	end
 	if dirty and not buy.state then BuildView() end
 	if scrollTo and selected then
 		-- keep the item being bought in sight
@@ -3821,30 +4059,48 @@ function Sets.Tip(row, x)
 end
 
 local COLUMNS = {
-	-- key, header, width with the vendor column, width without it, justify
-	{ "price", L["Price"], 120, 120, "RIGHT" },
-	{ "vendor", L["Vendor"], 100, 0, "RIGHT" },
-	{ "count", L["Auctions"], 56, 64, "RIGHT" },
-	{ "level", L["Level"], 40, 40, "RIGHT" },
-	{ "type", L["Type"], 90, 100, "LEFT" },
-	{ "slot", L["Slot"], 90, 100, "LEFT" },
+	-- key, header, width with the vendor or disenchant column, width without them, justify,
+	-- width with both (nil: as with one)
+	{ "price", L["Price"], 120, 120, "RIGHT", 100 },
+	{ "vendor", L["Vendor"], 100, 0, "RIGHT", 90 },
+	{ "de", L["Disenchant"], 100, 0, "RIGHT", 96 },
+	{ "count", L["Auctions"], 56, 64, "RIGHT", 52 },
+	{ "level", L["Level"], 40, 40, "RIGHT", 34 },
+	{ "type", L["Type"], 90, 100, "LEFT", 76 },
+	{ "slot", L["Slot"], 90, 100, "LEFT", 70 },
 }
 
--- Places the columns from the right; the vendor column is optional (setting).
+-- recipes: the type column holds only the skill, vendor prices are small; the names get the room
+ns.RECIPE_WIDTHS = { type = 40, vendor = 72 }
+-- recipes for all characters: narrower columns, "For" (centred) in the level column's place
+ns.ALT_WIDTHS = { level = 112, slot = 88, price = 100, count = 56 }
+
+-- Places the columns from the right; the vendor (setting) and disenchant columns are optional.
 local function ApplyColumns()
 	if not ui or not ui.rows then return end
-	local on = db.showVendor and true or false
-	if not on and db.sort and db.sort.key == "vendor" then db.sort = nil end
+	local vendor, de = db.showVendor and true or false, ns.VF.DEOn()
+	local alts = mode == "recipe" and ns.AltView.On()
+	if not vendor and db.sort and db.sort.key == "vendor" then db.sort = nil end
 	local x = -22
 	for _, c in ipairs(COLUMNS) do
-		local key, w = c[1], on and c[3] or c[4]
+		local key = c[1]
+		local w = (vendor and de and c[6]) or ((vendor or de) and c[3]) or c[4]
+		if (key == "vendor" and not vendor) or (key == "de" and not de) then w = 0 end
+		if mode == "recipe" and w > 0 then
+			w = ns.RECIPE_WIDTHS[key] or (alts and ns.ALT_WIDTHS[key]) or w
+		end
+		if key == "level" then ui.forRight = x + 18 end
 		local shown = w > 0
 		local h = ui.headers[key]
-		h:SetShown(shown)
+		h:SetShown(shown and not ns.Tiles()) -- the gallery has no column headers
 		if shown then
 			h:ClearAllPoints()
 			h:SetWidth(w)
 			h:SetPoint("TOPRIGHT", x, -4)
+			if key == "level" then
+				h.label:ClearAllPoints()
+				h.label:SetPoint(alts and "CENTER" or "RIGHT")
+			end
 		end
 		for _, row in ipairs(ui.rows) do
 			local fs = row[key]
@@ -4029,9 +4285,14 @@ function ns.ModernLook()
 	local r3 = row(76)
 	ui.unique:ClearAllPoints()
 	ui.unique:SetPoint("LEFT", r3, "LEFT", 0, 0)
+	r3:SetWidth(ui.unique:GetWidth() + 8 + ui.class:GetWidth() + (ns.english and 8 + ui.color:GetWidth() or 0))
+	-- recipes: "Learnable now" and the character switch, centred as a row of their own
+	local r3r = row(76)
+	r3r:SetWidth(ui.learnable:GetWidth() + 16 + ui.altSwitch:GetWidth())
 	ui.learnable:ClearAllPoints()
-	ui.learnable:SetPoint("LEFT", r3, "LEFT", 0, 0)
-	r3:SetWidth(ui.unique:GetWidth() + 8 + ui.class:GetWidth() + 8 + ui.color:GetWidth())
+	ui.learnable:SetPoint("LEFT", r3r, "LEFT", 0, 0)
+	ui.altSwitch:ClearAllPoints()
+	ui.altSwitch:SetPoint("LEFT", ui.learnable, "RIGHT", 16, 0)
 	ui.list:ClearAllPoints()
 	ui.list:SetPoint("TOPLEFT", 8, -HEAD - 108)
 	ui.list:SetPoint("BOTTOMRIGHT", -8, BOTTOM)
@@ -4039,18 +4300,20 @@ function ns.ModernLook()
 	-- its tabs at the bottom in our look
 	local function blizzParts()
 		local a = AuctionHouseFrame
-		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer } or {}
+		-- the money at the bottom left shone through our footer
+		return a and { a.PortraitContainer, a.portrait, a.PortraitFrame, a.NineSlice, a.TitleContainer,
+			a.MoneyFrameBorder, a.MoneyFrameInset, a.MoneyFrame } or {}
 	end
 	ui:HookScript("OnShow", function()
 		for _, p in pairs(blizzParts()) do
-			if p.SetAlpha then p:SetAlpha(0) end
+			if type(p) == "table" and p.SetAlpha then p:SetAlpha(0) end
 		end
 		UI:SkinAHTabs(ui.T, tabButton)
 		UI:SkinCloseButton(AuctionHouseFrame.CloseButton or AuctionHouseFrameCloseButton, ui.T, ui.art)
 	end)
 	ui:HookScript("OnHide", function()
 		for _, p in pairs(blizzParts()) do
-			if p.SetAlpha then p:SetAlpha(1) end
+			if type(p) == "table" and p.SetAlpha then p:SetAlpha(1) end
 		end
 		UI:UnskinAHTabs(tabButton)
 		UI:UnskinCloseButton(AuctionHouseFrame and (AuctionHouseFrame.CloseButton or AuctionHouseFrameCloseButton))
@@ -4092,7 +4355,7 @@ local function BuildUI()
 	ui.scan = FlatButton(ui, 120, 24, true)
 	ui.scan:SetPoint("TOPLEFT", 64, -8)
 	ui.scan:SetScript("OnClick", StartScan)
-	Tip(ui.scan, L["Scan"], L["Reads all weapons and armor on the auction house, grouped by item. Takes a few seconds and can be repeated any time."])
+	Tip(ui.scan, L["Scan"], L["Reads what this list needs from the auction house: weapons and armor (about a minute), recipes or collectibles (a few seconds). Can be repeated any time."])
 
 	local search = CreateFrame("EditBox", nil, ui, "SearchBoxTemplate")
 	search:SetSize(170, 22)
@@ -4187,7 +4450,9 @@ local function BuildUI()
 	ui.modeSet:SetText(L["Sets"])
 	ui.modeSet:SetScript("OnClick", function() Sets.Pick("set") end)
 	ui.modeSet:SetPoint("LEFT", ui.maxBox, "RIGHT", 14, 0)
-	Tip(ui.modeSet, L["Sets"], L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."])
+	local setsTip = L["Transmog sets: how many pieces you have, which are missing, which of those are on sale and what completing the set costs. Uses the Appearances scan."]
+	if not ns.english then setsTip = setsTip .. "\n\n" .. L["Sets by name and the colour filter need an English game client."] end
+	Tip(ui.modeSet, L["Sets"], setsTip)
 
 	ui.unique = FlatToggle(ui, L["Unique appearances"], 150, function() return db.unique end,
 		function(v) db.unique = v end,
@@ -4195,8 +4460,11 @@ local function BuildUI()
 	ui.unique:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
 	ui.learnable = FlatToggle(ui, L["Learnable now"], 150, function() return db.learnableOnly end,
 		function(v) db.learnableOnly = v end,
-		L["Only recipes your character can learn right now: skill, level and other requirements met. Off: also recipes for later, their required skill shown in red."])
+		L["Only recipes your character can learn right now: skill, level and other requirements met. Off: also recipes for later, their required skill shown in red."]
+			.. "\n\n" .. L["With all my characters: only recipes one of them can learn right now."])
 	ui.learnable:SetPoint("LEFT", ui.modePet, "RIGHT", 8, 0)
+	ui.altSwitch = ns.AltView.Switch(ui, ns.SetRecipeAlts)
+	ui.altSwitch:SetPoint("LEFT", ui.learnable, "RIGHT", 8, 0)
 	ui.class = FlatToggle(ui, L["Usable by my class"], 140, function() return db.classOnly end,
 		function(v) db.classOnly = v end,
 		L["Only armor types and weapons your class can wear. Warriors, paladins, hunters and shamans keep both armor types of their level range. Off: everything, e.g. to collect for your alts."])
@@ -4254,7 +4522,7 @@ local function BuildUI()
 			if s.key == key then
 				s.desc = not s.desc
 			else
-				db.sort = { key = key, desc = key == "count" or key == "level" or key == "vendor" }
+				db.sort = { key = key, desc = key == "count" or key == "level" and not ui.altsOn or key == "vendor" or key == "de" }
 			end
 			Changed()
 		end)
@@ -4271,6 +4539,12 @@ local function BuildUI()
 			h:SetWidth(c[3])
 		end)
 		h.label:SetJustifyH(c[5])
+		if c[5] == "RIGHT" then
+			-- one line, into the gap on the left when the sort arrow needs more than a narrow column
+			h.label:ClearAllPoints()
+			h.label:SetPoint("RIGHT")
+			h.label:SetWordWrap(false)
+		end
 	end
 	local sep = list:CreateTexture(nil, "ARTWORK")
 	sep:SetColorTexture(C.line[1], C.line[2], C.line[3], 0.6)
@@ -4327,6 +4601,9 @@ local function BuildUI()
 			if e.kind == "pet" then
 				GameTooltip:AddLine(e.petKind == "mount" and L["Mount not collected"] or e.petKind == "toy" and L["Toy not collected"]
 					or L["Pet not collected"], 0.80, 0.50, 1)
+			elseif e.kind == "recipe" and ui.altsOn then
+				ns.AltView.Tooltip(GameTooltip, ns.AltView.of[e])
+				GameTooltip:AddLine(" ")
 			elseif e.kind == "recipe" then
 				GameTooltip:AddLine(L["Recipe not learned"], 0.80, 0.50, 1)
 				if not e.learnable then GameTooltip:AddLine(L["You cannot learn it yet."], 1, 0.25, 0.25) end
@@ -4409,7 +4686,7 @@ local function BuildUI()
 
 	-- bottom: info and the buy button
 	ui.buy = FlatButton(ui, 200, 26, true)
-	ui.buy:SetPoint("BOTTOMRIGHT", -10, 8)
+	ui.buy:SetPoint("BOTTOMRIGHT", -14, 8) -- clear of the resize grip
 	ui.buy:SetScript("OnClick", Action)
 	Tip(ui.buy, L["Buy"], L["Starts at the top of the list. Each click checks the next item's price or buys it; after a purchase the next item is checked by itself, so you just keep clicking."])
 	ui.info = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -4435,10 +4712,14 @@ local function BuildUI()
 		t.icon:SetPoint("TOP", 0, -3)
 		t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 		t.price = t:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		t.price:SetPoint("BOTTOM", 0, 3)
-		t.price:SetPoint("LEFT", 2, 0)
-		t.price:SetPoint("RIGHT", -2, 0)
+		t.price:SetPoint("BOTTOMLEFT", 2, 3)
+		t.price:SetPoint("BOTTOMRIGHT", -2, 3)
 		t.price:SetWordWrap(false)
+		-- the disenchant value, under the price (ns.LayoutGallery moves the price up for it)
+		t.de = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		t.de:SetPoint("BOTTOMLEFT", 2, 3)
+		t.de:SetPoint("BOTTOMRIGHT", -2, 3)
+		t.de:SetWordWrap(false)
 		t.name = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		t.name:SetPoint("TOP", t.icon, "BOTTOM", 0, -1)
 		t.name:SetPoint("LEFT", 3, 0)
@@ -4456,6 +4737,8 @@ local function BuildUI()
 	end
 	function ns.DrawTile(t, e)
 		t.e = e
+		local who = e and ui.altsOn and ns.AltView.of[e] or nil
+		ns.AltView.DrawTile(t, who)
 		if not e then t:Hide() return end
 		t.icon:SetTexture(e.icon)
 		-- at most two lines of name; a longer name takes the smaller font first, and is never cut:
@@ -4471,7 +4754,8 @@ local function BuildUI()
 			ns.SetName(t.name, e)
 			if t.name:IsTruncated() then
 				-- the third small line takes its room from the icon
-				size = max(14, size - 12)
+				-- (with dots in the corner the name must stay below them)
+				size = max(who and 18 or 14, size - 12)
 				t.icon:SetSize(size, size)
 				t.name:SetMaxLines(3)
 				ns.SetName(t.name, e)
@@ -4481,6 +4765,9 @@ local function BuildUI()
 		t.price:SetFontObject("GameFontHighlight")
 		t.price:SetText(Money(e.price))
 		if t.price:IsTruncated() then t.price:SetFontObject("GameFontHighlightSmall") end
+		local de = ui.deOn and ns.VF.DEText(e) or ""
+		t.de:SetText(de ~= "" and (ns.VF.ICON .. de) or "")
+		ns.FitLine(t.de)
 		Flat(t, e == selected and C.accentDim or C.panel, e == selected and C.accent or C.line)
 		t:Show()
 	end
@@ -4490,14 +4777,15 @@ local function BuildUI()
 		if ui.headSep then ui.headSep:SetShown(not on) end
 		if not on then ApplyColumns() return end
 		-- four rows fill the list: tile height = (list height - 3 gaps) / 4; a very low window shows fewer
-		local TW, GAP, ROWS, MIN_TH = 112, 4, 4, 58
+		local deLine = ns.VF.DEOn() and 13 or 0 -- a second line for the disenchant value
+		local TW, GAP, ROWS, MIN_TH = 112, 4, 4, 58 + deLine
 		local w, h = ui.list:GetWidth() - 24, ui.list:GetHeight() - 16
 		local cols = max(1, floor((w + GAP) / (TW + GAP)))
 		local tileRows = ROWS
 		while tileRows > 1 and floor((h - (tileRows - 1) * GAP) / tileRows) < MIN_TH do tileRows = tileRows - 1 end
 		local TH = max(MIN_TH, floor((h - (tileRows - 1) * GAP) / tileRows))
 		-- the icon gives way first, so that two lines of name and the price always fit
-		local iconSize = max(18, min(32, TH - 3 - 1 - 24 - 1 - 14 - 3))
+		local iconSize = max(18, min(32, TH - 3 - 1 - 24 - 1 - 14 - 3 - deLine))
 		cols = min(cols, #ui.tiles)
 		tileRows = min(tileRows, floor(#ui.tiles / cols))
 		ui.galleryCols = cols
@@ -4509,6 +4797,10 @@ local function BuildUI()
 			t:SetSize(tw, TH)
 			t.iconSize = iconSize
 			t.icon:SetSize(iconSize, iconSize)
+			t.price:ClearAllPoints()
+			t.price:SetPoint("BOTTOMLEFT", 2, 3 + deLine)
+			t.price:SetPoint("BOTTOMRIGHT", -2, 3 + deLine)
+			t.de:SetShown(deLine > 0)
 			t:SetPoint("TOPLEFT", 8 + c * (tw + GAP), -8 - r * (TH + GAP))
 			if i > rowsShown then t:Hide() end
 		end
@@ -4557,6 +4849,8 @@ local function BuildUI()
 		Redraw()
 	end)
 	if db.style ~= "blizzard" then ns.ModernLook() end
+	-- the grip at the bottom right: the auction house's size, shared with VendorFloor (BencepoUI 37)
+	if lib and lib.AHGrip then ui.grip = lib:AHGrip(ui, C.accent, L["Drag to resize, double-click to reset"]) end
 end
 
 local function CreateTab()
@@ -4580,6 +4874,7 @@ end
 -- due in combat waits for PLAYER_REGEN_ENABLED (registered only while one waits).
 ---------------------------------------------------------------------------
 Sets.learned, Sets.fresh, Sets.bySource, Sets.byVisual, Sets.apiSets, Sets.toastWait = {}, {}, {}, {}, {}, {}
+Sets.newLook, Sets.toasted = {}, {} -- looks first learned this session; set keys toasted this session
 Sets.direct = {} -- source -> true once Sets.Direct judged it, or the tries while its item loads
 
 -- Which sets hold each source and look: item sets, name sets and the game's sets (when used).
@@ -4597,6 +4892,7 @@ function Sets.MapBuild()
 		if list[#list] ~= set then list[#list + 1] = set end
 	end
 	local function Each(set)
+		Sets.Breathe()
 		for _, p in ipairs(Sets.pieces[set.setID] or Sets.none) do
 			Add(bs, p.source, set)
 			Add(bv, p.visual, set)
@@ -4612,6 +4908,7 @@ function Sets.MapBuild()
 	wipe(api)
 	local all = Sets.List()
 	for _, set in ipairs(all or Sets.none) do
+		Sets.Breathe()
 		if Sets.Pieces(set.setID) then api[#api + 1] = set end
 	end
 	if #api >= Sets.MIN_API then
@@ -4644,15 +4941,62 @@ function Sets.LearnedPiece(set)
 	return nil
 end
 
--- One set: newly complete is marked; with a look learned this session it also toasts.
+-- Was this look missing until source was learned just now? Asked at the event, before the caches of
+-- the collection are emptied: no other item with the look is collected.
+function Sets.IsNewLook(source, visual)
+	if not visual then return true end
+	if Sets.newLook["v" .. visual] or known.vis[visual] == false then return true end
+	local okI, si = pcall(TC.GetSourceInfo, source)
+	local itemID = okI and type(si) == "table" and si.itemID
+	local ok, list = pcall(TC.GetAllAppearanceSources, visual)
+	for _, other in ipairs(ok and type(list) == "table" and list or Sets.none) do
+		if other ~= source and SourceKnown(other) then
+			local okO, oi = pcall(TC.GetSourceInfo, other)
+			if okO and type(oi) == "table" and oi.itemID ~= itemID then return false end
+		end
+	end
+	return true
+end
+
+-- Was the piece collected before the looks learned this session?
+function Sets.PieceBefore(p)
+	local new = Sets.newLook
+	if not (new[p.source] or (p.visual and new["v" .. p.visual])) and Sets.PieceKnown({ source = p.source, visual = p.visual }) then
+		return true
+	end
+	for _, a in ipairs(p.alts or Sets.none) do
+		if Sets.PieceBefore(a) then return true end
+	end
+	return false
+end
+
+-- Is the mark of a complete set right? One from before this session is wrong when a piece was still
+-- missing until a look learned now (Dec 28: marks from half-read lists kept the toast away).
+function Sets.MarkHolds(key, pieces)
+	if not db.setsDone[key] then return false end
+	if Sets.toasted[key] or not next(Sets.newLook) then return true end
+	for _, p in ipairs(pieces) do
+		if not Sets.PieceBefore(p) then return false end
+	end
+	return true
+end
+
+-- One set: newly complete is marked; with a look learned this session it also toasts. A mark on a
+-- set that lacks a piece is wrong (it would keep the toast away for good) and goes.
 function Sets.CheckOne(set)
 	local key = tostring(set.setID)
-	if db.setsDone[key] then return end
 	local ok, n = Sets.Complete(set)
-	if not ok then return end
+	if not ok then
+		if db.setsDone[key] and Sets.Pieces(set.setID) then db.setsDone[key] = nil end
+		return
+	end
+	if Sets.MarkHolds(key, Sets.Pieces(set.setID)) then return end
 	db.setsDone[key] = time()
 	local item = Sets.LearnedPiece(set)
-	if item then Sets.Announce(set, n, type(item) == "number" and item or nil) end
+	if item then
+		Sets.toasted[key] = true
+		Sets.Announce(set, n, type(item) == "number" and item or nil)
+	end
 end
 
 -- All sets of the list: the first run marks those already complete (no toast without a look
@@ -4660,27 +5004,52 @@ end
 function Sets.Sweep()
 	Sets.needSweep = false
 	if not db then return end
-	for _, set in ipairs(Sets.itemSets) do Sets.CheckOne(set) end
-	for _, set in ipairs(Sets.nameSets) do Sets.CheckOne(set) end
-	for _, set in ipairs(Sets.apiSets) do Sets.CheckOne(set) end
+	for _, list in ipairs({ Sets.itemSets, Sets.nameSets, Sets.apiSets }) do
+		for _, set in ipairs(list) do
+			Sets.Breathe()
+			Sets.CheckOne(set)
+		end
+	end
 end
 
--- After the collection was read: the set list brought up to date and judged once.
+-- After the collection was read: the set list brought up to date and judged once, over several
+-- frames (Sets.Run). false: still at it, Sets.Learned follows when it is done.
 function Sets.Settle()
-	if Sets.load.state ~= "done" or Sets.Loading() then return end
-	if Sets.groupDirty or not Sets.mapped then
-		Sets.Group()
-	elseif Sets.needSweep then
-		Sets.Sweep()
+	if Sets.load.state ~= "done" or Sets.Loading() then return true end
+	if not Sets.job then
+		if Sets.groupDirty or not Sets.mapped then
+			Sets.job = coroutine.create(Sets.Group)
+		elseif Sets.needSweep then
+			Sets.job = coroutine.create(Sets.Sweep)
+		else
+			return true
+		end
 	end
+	-- done, and nothing joined the list meanwhile?
+	if Sets.Run(debugprofilestop() + Sets.BUDGET) and not Sets.groupDirty then return true end
+	if not Sets.settling then
+		Sets.settling = true
+		C_Timer.After(0, Sets.SettleNext)
+	end
+	return false
+end
+
+function Sets.SettleNext()
+	Sets.settling = nil
+	if Sets.Settle() then Sets.Learned() end
 end
 
 -- TRANSMOG_COLLECTION_SOURCE_ADDED: noted, checked a second later (several at once: one check).
 function Sets.Learn(source, visual)
+	if Sets.IsNewLook(source, visual) then
+		Sets.newLook[source] = true
+		if visual then Sets.newLook["v" .. visual] = true end
+	end
 	Sets.learned[source] = true
 	if visual then Sets.learned["v" .. visual] = true end
 	Sets.fresh[source] = visual or false
-	Sets.Trace("SOURCE_ADDED %s (look %s)", tostring(source), tostring(visual))
+	Sets.Trace("SOURCE_ADDED %s (look %s, %s)", tostring(source), tostring(visual),
+		Sets.newLook[source] and "new" or "known before")
 	if Sets.learnTimer then return end
 	Sets.learnTimer = true
 	C_Timer.After(0.3, Sets.Learned)
@@ -4692,7 +5061,7 @@ function Sets.Learned()
 	Sets.learnTimer = nil
 	if not db or not next(Sets.fresh) then return end
 	Sets.Trace("Learned: list %s%s, whole read before: %s", tostring(Sets.load.state),
-		Sets.Loading() and " (reading)" or "", db.setsReadAt and "yes" or "no")
+		Sets.Loading() and " (reading)" or "", db[Sets.readKey] and "yes" or "no")
 	if InCombatLockdown() then
 		Sets.Trace("Learned: in combat, waits")
 		Sets.WaitCombat()
@@ -4733,7 +5102,7 @@ function Sets.Learned()
 	end
 	Sets.Kick()
 	if Sets.Loading() then return end
-	Sets.Settle()
+	if not Sets.Settle() then return end
 	for source, visual in pairs(Sets.fresh) do
 		for _, set in ipairs(Sets.bySource[source] or Sets.none) do Sets.CheckOne(set) end
 		for _, set in ipairs(visual and Sets.byVisual[visual] or Sets.none) do Sets.CheckOne(set) end
@@ -4800,8 +5169,12 @@ function Sets.Entry(id)
 	if classID ~= 4 or not slot then return nil end
 	local sub = slot == "back" and "back" or (subID and subID >= 1 and subID <= 4 and subID) or nil
 	if not sub then return nil end
-	local ok, visual, source = pcall(TC.GetItemInfo, id)
-	if not ok or not source then return nil end
+	local source, visual = Sets.KnownLook(id)
+	if not source then
+		local ok, v, src = pcall(TC.GetItemInfo, id)
+		if not ok or not src then return nil end
+		source, visual = src, v
+	end
 	return { itemID = id, source = source, visual = visual, slot = slot, sub = sub, inv = equip }
 end
 
@@ -4813,10 +5186,6 @@ end
 -- One set built here: complete and not toasted before -> marked and toasted (once per set, the same
 -- key as in Sets.Group, so the list's later check finds it done).
 function Sets.Judge(id, list, perLook, itemID, name)
-	if db.setsDone[id] then
-		Sets.Trace("Judge %s: toasted before", id)
-		return
-	end
 	local pieces = Sets.Slot(list, perLook)
 	if not pieces[2] then
 		Sets.Trace("Judge %s: fewer than two pieces", id)
@@ -4829,6 +5198,10 @@ function Sets.Judge(id, list, perLook, itemID, name)
 			return
 		end
 	end
+	if Sets.MarkHolds(id, pieces) then
+		Sets.Trace("Judge %s: complete before", id)
+		return
+	end
 	Sets.Trace("Judge %s: complete, %d pieces", id, #pieces)
 	local set = Sets.made[id] or { setID = id, classMask = 0 }
 	Sets.made[id] = set
@@ -4836,19 +5209,41 @@ function Sets.Judge(id, list, perLook, itemID, name)
 	set.name = set.name or name(list)
 	set.fits = Sets.Fits(pieces)
 	if not Sets.pieces[id] then Sets.pieces[id] = pieces end
-	db.setsDone[id] = time()
+	db.setsDone[id], Sets.toasted[id] = time(), true
 	Sets.Announce(set, #pieces, itemID)
 end
 
 -- The fast path for the toast (Dec 2026: it came minutes late while the whole collection was read):
 -- the item set or name sets of the learned item, from the item names of an earlier whole read
--- (db.setItems; db.setsReadAt marks that one finished). Without such a read the list decides.
+-- (db.setItems, db.setLooks; db.setsReadAt marks that one finished). Without such a read the list
+-- decides. The other items with the same look are judged as well: a look bought through any item
+-- can complete the set another item belongs to.
 -- false: the item's name is not loaded yet (asked again).
 function Sets.Direct(source)
 	Sets.ReadCache()
 	local okI, si = pcall(TC.GetSourceInfo, source)
-	local itemID = okI and type(si) == "table" and si.itemID
-	local me = itemID and Sets.Entry(itemID)
+	if not okI or type(si) ~= "table" or not si.itemID then
+		Sets.Trace("Direct %s: no source info", tostring(source))
+		return true
+	end
+	local visual = si.visualID or Sets.fresh[source] or nil
+	-- the learned item may be missing from the cache: its look comes from the event
+	if not db.setLooks[si.itemID] then Sets.KeepLook(si.itemID, source, visual) end
+	local seen = {}
+	local done = Sets.DirectItem(source, si.itemID, seen)
+	local okA, list = false, nil
+	if visual and TC.GetAllAppearanceSources then okA, list = pcall(TC.GetAllAppearanceSources, visual) end
+	for _, other in ipairs(okA and type(list) == "table" and list or Sets.none) do
+		local okO, oi = pcall(TC.GetSourceInfo, other)
+		local id = other ~= source and okO and type(oi) == "table" and oi.itemID
+		if id and id ~= si.itemID and Sets.info[id] then Sets.DirectItem(other, id, seen) end
+	end
+	return done
+end
+
+-- The sets of one item for Sets.Direct; seen: the sets already judged in this call.
+function Sets.DirectItem(source, itemID, seen)
+	local me = Sets.Entry(itemID)
 	if not me then
 		Sets.Trace("Direct %s: no armour piece for the sets", tostring(source))
 		return true
@@ -4863,9 +5258,10 @@ function Sets.Direct(source)
 	end
 	if info[1] > 0 then
 		local sid, g = info[1], {}
+		if seen["i" .. sid] then return true end
 		-- the cache must hold every piece of the set: from a whole read, or each name the item's
 		-- tooltip lists for the set; otherwise the list decides (no complete from a partial cache)
-		local covered = db.setsReadAt and true or Sets.Covered(itemID, sid)
+		local covered = db[Sets.readKey] and true or Sets.Covered(itemID, sid)
 		if covered == nil then
 			Sets.Trace("Direct %s: item %d tooltip still loading", tostring(source), itemID)
 			return false
@@ -4874,6 +5270,7 @@ function Sets.Direct(source)
 			Sets.Trace("Direct %s: item set %d not fully cached, the list decides", tostring(source), sid)
 			return true
 		end
+		seen["i" .. sid] = true
 		for id, v in pairs(Sets.info) do
 			local e = v[1] == sid and Sets.Entry(id)
 			if e then g[#g + 1] = Sets.Piece(e) end
@@ -4891,10 +5288,12 @@ function Sets.Direct(source)
 		return true
 	end
 	-- a name set has no list of its own to check the cache against: only after a whole read
-	if not db.setsReadAt then
+	if not db[Sets.readKey] then
 		Sets.Trace("Direct %s: name set '%s' waits for the first whole read", tostring(source), key)
 		return true
 	end
+	if seen["n" .. key .. "|" .. me.sub] then return true end
+	seen["n" .. key .. "|" .. me.sub] = true
 	-- the cached items without a set ID whose name holds the stem (as Sets.Group groups them)
 	local bySub, cloaks = {}, {}
 	for id, v in pairs(Sets.info) do
@@ -4914,7 +5313,9 @@ function Sets.Direct(source)
 		end
 	end
 	for sub, g in pairs(bySub) do
-		if g.n >= Sets.MIN_SLOTS and (me.slot == "back" or sub == me.sub) then
+		if g.n < Sets.MIN_SLOTS then
+			Sets.Trace("Direct %s: '%s|%s' has only %d slots", tostring(source), key, tostring(sub), g.n)
+		elseif me.slot == "back" or sub == me.sub then
 			local all = {}
 			for _, e in ipairs(g) do all[#all + 1] = Sets.Piece(e) end
 			for _, e in ipairs(cloaks) do all[#all + 1] = Sets.Piece(e) end
@@ -5036,12 +5437,12 @@ do
 		local UI = _G.LibStub("BencepoUI-1.0")
 		settingsWin = UI:CreateWindow({ solid = true,
 			name = "TransmogSweepSettingsFrame", title = "TransmogSweep", addon = ADDON,
-			subtitle = VERSION, width = 470, height = 300, theme = C, accent = C.accent,
+			subtitle = VERSION, width = 520, height = 300, theme = C, accent = C.accent,
 			db = db, posKey = "settingsPoint",
 			bugUrl = BUG_URL, tabs = true, site = "https://bencepo.github.io/transmogsweep/",
 		})
 		local w = settingsWin
-		local X, R = 16, 250
+		local X, R = 16, 275
 		-- tabs (BencepoUI 33), in this order; the sections below pick theirs with w:Tab(key)
 		-- menu audit (Dec 25): the General tab became Known items (one page); "Learnable now" and the
 		-- set toast moved to List, the minimap switch to Look. A saved tab of the old layout follows.
@@ -5049,14 +5450,14 @@ do
 			db.uiTab = (type(db.uiPage) == "table" and db.uiPage.general == "more") and "list" or "known"
 		end
 		for _, t in ipairs({ { "list", L["List"], "shirt" }, { "ah", L["Auction house"], "gavel" },
-			{ "known", L["Known items"], "bag" }, { "look", L["Look"], "palette" } }) do
+			{ "known", L["Known items"], "bag" }, { "chars", L["Characters"], "users" }, { "look", L["Look"], "palette" } }) do
 			w:Tab(t[1], t[2], t[3])
 		end
 		w:Tab("list")
 
 		-- always visible: the two list actions and how it counts
 		local top = w:Banner(104)
-		local _, tiles = top:Tiles(0, 0, 446, 2, {
+		local _, tiles = top:Tiles(0, 0, 496, 2, {
 			{ "eye", L["Show hidden appearances"], function()
 				wipe(db.hidden)
 				Changed()
@@ -5069,7 +5470,7 @@ do
 		w:OnRefresh(function()
 			tiles[1]:SetText(L["Show hidden appearances"] .. " (" .. CountKeys(db.hidden) .. ")")
 		end)
-		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 420)
+		top:Text(2, -60, L["Appearances count account-wide: a look learned on any of your characters is known. Recipes count per character, for the professions it has. Buying is always a click of your own."], 470)
 
 		-- collapsible sections, all closed at first
 		local sec = w:Section("list", L["List"], 128, "shirt")
@@ -5084,6 +5485,11 @@ do
 		-- recipes: a list filter like the four above (was General > Sets & more)
 		sec:Check(X, -104, L["Learnable now"], L["Only recipes your character can learn right now: skill, level and other requirements met."],
 			function() return db.learnableOnly end, function(v) db.learnableOnly = v and true or false Changed() end)
+		if not ns.english then
+			sec.h = 156
+			sec:Text(X, -130, L["Sets by name and the colour filter need an English game client."], 480)
+			w:Relayout()
+		end
 
 		-- the set complete toast: a section of the List tab (menu audit)
 		sec = w:Section("setdone", L["Sets"], 86, "bell")
@@ -5100,7 +5506,7 @@ do
 		end
 
 		w:Tab("ah")
-		sec = w:Section("ah", L["Auction house"], 104, "gavel")
+		sec = w:Section("ah", L["Auction house"], 128, "gavel")
 		sec:Check(X, -8, L["Small tab"], L["Makes the TransmogSweep tab as narrow as its text. Unset, it follows VendorFloor or Auctionator."],
 			function() return SmallTab() end, function(v)
 				db.smallTab = v and true or false
@@ -5109,6 +5515,12 @@ do
 		sec:Check(X, -32, L["Vendor price column"], L["Shows what a vendor pays for each item, in green when that is more than the auction price. Sort by it for the profit."],
 			function() return db.showVendor end, function(v)
 				db.showVendor = v and true or false
+				ApplyColumns()
+				Changed()
+			end)
+		sec:Check(X, -56, L["Show disenchant value"], L["Appearances: what disenchanting an item brings, from VendorFloor's prices (needs VendorFloor). A green arrow: it pays the price back, so the look costs nothing."],
+			function() return db.showDE end, function(v)
+				db.showDE = v and true or false
 				ApplyColumns()
 				Changed()
 			end)
@@ -5142,7 +5554,7 @@ do
 			if type(v) ~= "number" then return "off" end
 			return v < 0 and "profit" or "cost"
 		end
-		local netMode = sec:Dropdown(X, -58, L["Max cost after vendoring"], 140, {
+		local netMode = sec:Dropdown(X, -82, L["Max cost after vendoring"], 140, {
 			{ "off", L["No limit"] },
 			{ "cost", L["Cost up to"] },
 			{ "profit", L["Profit of at least"] },
@@ -5203,11 +5615,11 @@ do
 		end)
 
 		-- known items outside the auction house (#30): laid out like the sketch Ben approved, centred
-		-- (the section is the window's width: 470)
+		-- (the section is the window's width: 520)
 		w:Tab("known")
 		sec = w:Section("outside", L["Outside the auction house"], 200, "bag")
 		do
-			local MID = 235
+			local MID = 260
 			local function Centre(b, y)
 				local width = 40 + (b.label and b.label:GetStringWidth() or 0)
 				b:ClearAllPoints()
@@ -5341,6 +5753,9 @@ do
 				function() return db.knownTick end, function(v) db.knownTick = v and true or false Known.RefreshAll() end), -176)
 		end
 
+		w:Tab("chars")
+		ns.AltView.Settings(w, 520)
+
 		w:Tab("look")
 		sec = w:Section("style", L["Window"], 56, "palette")
 		local function CurrentStyle() return db.style or "logo" end
@@ -5401,7 +5816,7 @@ do
 			end,
 			OnTooltipShow = function(tt)
 				tt:AddLine(ADDON)
-				tt:AddLine("|cffffffffLeft-click:|r settings", 0.8, 0.8, 0.8)
+				tt:AddLine(L["|cffffffffLeft-click:|r settings"], 0.8, 0.8, 0.8)
 			end,
 		})
 		db.minimap.hide = not db.showMinimap
@@ -5518,6 +5933,19 @@ function handlers.ADDON_LOADED(name)
 	db.hidden = db.hidden or {}
 	db.bought = db.bought or {}
 	db.setItems = db.setItems or {} -- itemID -> "setID\tname" for the Sets view (names do not change)
+	-- itemID -> "source:look" for the sets of a learned look; without it (before 2.0.2) read once more
+	local newBuild = false
+	if type(db.setLooks) ~= "table" then db.setLooks, newBuild = {}, true end
+	-- a new game build can bring items and looks: one whole read again
+	local build = Sets.Build()
+	if db.setsBuild and db.setsBuild ~= build then db.setLooks, newBuild = {}, true end
+	db.setsBuild = build
+	if newBuild then
+		for k in pairs(db) do
+			if type(k) == "string" and k:find("^setsReadAt") then db[k] = nil end
+		end
+	end
+	Sets.UseCache()
 	db.setsDone = type(db.setsDone) == "table" and db.setsDone or {} -- set key -> time() it was complete
 	db.minimap = db.minimap or {}
 	-- known items outside the auction house: places (all on) and tint colours (r, g, b, opacity)
@@ -5556,6 +5984,8 @@ function handlers.ADDON_LOADED(name)
 		if v ~= "known" then db.tipCache[id] = nil end
 	end
 	db.recipeKnown = db.recipeKnown or {} -- character -> itemID -> true: recipes already learned
+	ns.AltView.Setup({ db = function() return db end, C = C, Flat = Flat, Tip = Tip, charKey = CharKey,
+		professions = MyProfessions, changed = Changed })
 	db.lastFull = nil
 	local now = time()
 	for k, t in pairs(db.bought) do
@@ -5582,7 +6012,7 @@ function handlers.ADDON_LOADED(name)
 			e.nameLower = e.nameLower or (e.name or ""):lower()
 		end
 		store.recipe.items, store.recipe.listed, store.recipe.dataAt = lr.items, lr.listed or 0, lr.at
-		store.recipe.src = lr.src
+		store.recipe.src, store.recipe.subs = lr.src, lr.subs
 	else
 		db.lastRecipe = nil
 	end
@@ -5614,6 +6044,7 @@ function handlers.ADDON_LOADED(name)
 	-- the whole auction house moves by its header; one spot shared with other Bencepo addons
 	local UI = _G.LibStub and _G.LibStub("BencepoUI-1.0", true)
 	if UI and UI.AHMovable then pcall(UI.AHMovable, UI, db, "ahPos") end
+	if UI and UI.AHScaleShare then pcall(UI.AHScaleShare, UI, db, "winScale") end -- and one size
 	local ok, err = pcall(RegisterSettings)
 	if not ok then Print(err) end
 	ok, err = pcall(Known.Hook)
@@ -5625,15 +6056,25 @@ end
 function handlers.PLAYER_LOGIN()
 	if db then pcall(Known.Baganator) end
 	ns.VF.Hook()
+	-- this character for the others; a little later, when the skill lines are there
+	C_Timer.After(5, function()
+		ns.Alts.settled = true
+		coalesce.ProfSig()
+	end)
 	-- no whole read of the collection yet on this account: one in the background (normal pace), so
 	-- the set complete toast can judge name sets at once from then on (db.setsReadAt)
-	if db and db.setToast and not db.setsReadAt then
-		C_Timer.After(20, function()
-			if not Sets.load.state and not InCombatLockdown() then Sets.Load() end
-		end)
+	if db and db.setToast and not db[Sets.readKey] then
+		local function Read()
+			if Sets.load.state then return end
+			if InCombatLockdown() then C_Timer.After(20, Read) else Sets.Load() end
+		end
+		C_Timer.After(20, Read)
 	end
 end
-function handlers.PLAYER_LEVEL_UP() Known.Reset() end
+function handlers.PLAYER_LEVEL_UP(level)
+	Known.Reset()
+	if db then pcall(ns.Alts.Snapshot, db, CharKey(), nil, level) end
+end
 
 function handlers.AUCTION_HOUSE_SHOW()
 	ahOpen = true

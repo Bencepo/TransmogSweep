@@ -16,11 +16,13 @@
 - **Unique appearances.** One row per look, the cheapest item. Off: every source you lack.
 - **Filters.** Usable by my class, slot, search, maximum price, hide items above your level.
 - **Cost after vendoring.** Type any limit, e.g. "cost up to 10s" or "profit of at least 50s": auction price minus what a vendor pays. An optional vendor column shows the vendor price and sorts by profit.
-- **Recipes.** A second list: unlearned recipes for your character's professions, cheapest first. "Learnable now" keeps it to what your skill allows today.
+- **Recipes.** A second list: unlearned recipes for your character's professions, cheapest first. "Learnable now" keeps it to what your skill allows today. Switch to "all my characters" to find recipes for your alts (same realm and faction).
 - **Collectibles.** A third list: companion pets, mounts and toys your account has not collected yet, cheapest first.
 - **Sets.** A fourth list: per transmog set the pieces you have, the ones you miss, which are on sale and what completing it costs. A message tells you when a set is complete.
 - **Gallery or list.** Large icons with name and price, or one row per item.
 - **Known items outside the auction house.** At merchants, in your bags, bank, mail and guild bank: green with a tick for what your character knows, amber for later (skill or level too low), red for what it can never use. Each place and colour can be set. Works with the game's bags and with Baganator.
+- **Disenchant value.** With VendorFloor installed, a column shows what disenchanting each item brings. A green arrow marks the ones that pay their price back.
+- **Your size.** Drag the grip at the bottom right of the window (70 % to 160 %).
 - **Buy top to bottom.** "Start buying" checks the first item, the next click buys it, then the next row is checked by itself.
 
 ## How to use
@@ -31,9 +33,11 @@
 
 ## Good to know
 
+- English and German (Deutsch), following your game client's language.
 - Nothing is ever bought without your click.
 - Bought looks arrive in the mail and stay hidden until you learn them: wear the item or sell it to a vendor.
-- Recipes count per character and only for the professions it has.
+- Recipes count per character and only for the professions it has. A character shows up for the others after logging in on it once; open the Recipes list on it so what it already knows is noted.
+- The colour filter and sets by name need an English game client.
 
 ## Feedback and bug reports
 
